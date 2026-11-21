@@ -4,14 +4,14 @@
  * Opis: Eksport bazy danych szkoły, planu lekcji i sal do plików JSON, zaszyfrowanych archiwów lub arkuszy.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Lock, Key, Download, X, Eye, EyeOff, CheckSquare, Square, 
   Calendar, Building2, Archive, Camera, History, Sparkles, AlertCircle, ShieldCheck,
-  Shield, UserX
+  Shield, UserX, Bookmark
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { AppState, SchedData, ArchiveEntry, SnapshotEntry, AppEventLog } from '../types';
+import { AppState, SchedData, ArchiveEntry, SnapshotEntry, AppEventLog, SchoolStructureTemplate } from '../types';
 import { Z_INDEX_CLASSES } from '../styles/zIndex';
 
 interface ExportModalProps {
@@ -23,6 +23,7 @@ interface ExportModalProps {
   archive: ArchiveEntry[];
   snapshots: SnapshotEntry[];
   historyLogs: AppEventLog[];
+  structureTemplates?: SchoolStructureTemplate[];
 }
 
 export interface ExportOptions {
@@ -31,6 +32,7 @@ export interface ExportOptions {
   includeArchive: boolean;
   includeSnapshots: boolean;
   includeHistoryLogs: boolean;
+  includeStructureTemplates?: boolean;
   anonymizeData?: boolean;
   password?: string;
 }
@@ -43,18 +45,26 @@ export default function ExportModal({
   schedData,
   archive,
   snapshots,
-  historyLogs
+  historyLogs,
+  structureTemplates = []
 }: ExportModalProps) {
   const [includeSchedData, setIncludeSchedData] = useState(true);
   const [includeAppState, setIncludeAppState] = useState(true);
   const [includeArchive, setIncludeArchive] = useState(archive.length > 0);
   const [includeSnapshots, setIncludeSnapshots] = useState(snapshots.length > 0);
   const [includeHistoryLogs, setIncludeHistoryLogs] = useState(false);
+  const [includeStructureTemplates, setIncludeStructureTemplates] = useState(structureTemplates.length > 0);
   const [anonymizeData, setAnonymizeData] = useState(false);
 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setIncludeStructureTemplates(structureTemplates.length > 0);
+    }
+  }, [isOpen, structureTemplates.length]);
 
   if (!isOpen) return null;
 
@@ -77,7 +87,13 @@ export default function ExportModal({
   const totalTeachers = appState.teachers?.length || 0;
   const totalRooms = appState.floors?.reduce((acc, f) => acc + (f.segments?.reduce((sAcc, s) => sAcc + (s.rooms?.length || 0), 0) || 0), 0) || 0;
 
-  const isAnythingSelected = includeSchedData || includeAppState || includeArchive || includeSnapshots || includeHistoryLogs;
+  const isAnythingSelected =
+    includeSchedData ||
+    includeAppState ||
+    includeArchive ||
+    includeSnapshots ||
+    includeHistoryLogs ||
+    includeStructureTemplates;
 
   const handleSelectAll = () => {
     setIncludeSchedData(true);
@@ -85,6 +101,7 @@ export default function ExportModal({
     setIncludeArchive(true);
     setIncludeSnapshots(true);
     setIncludeHistoryLogs(true);
+    setIncludeStructureTemplates(true);
   };
 
   const handleSelectBasicOnly = () => {
@@ -93,6 +110,7 @@ export default function ExportModal({
     setIncludeArchive(false);
     setIncludeSnapshots(false);
     setIncludeHistoryLogs(false);
+    setIncludeStructureTemplates(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -108,6 +126,7 @@ export default function ExportModal({
       includeArchive,
       includeSnapshots,
       includeHistoryLogs,
+      includeStructureTemplates,
       anonymizeData,
       password: password.trim() ? password.trim() : undefined,
     });
@@ -340,6 +359,38 @@ export default function ExportModal({
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
                     Historia wykonanych operacji, importów, resetów i zmian w programie.
+                  </p>
+                </div>
+              </label>
+
+              {/* Option 6: Structure Templates */}
+              <label 
+                className={`flex items-start gap-3 p-3 rounded-xl border transition cursor-pointer ${
+                  includeStructureTemplates 
+                    ? 'bg-indigo-50/50 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-900/60 text-slate-900 dark:text-slate-100' 
+                    : 'bg-slate-50/50 dark:bg-slate-950/20 border-slate-200 dark:border-slate-800 text-slate-500'
+                }`}
+              >
+                <div className="pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={includeStructureTemplates}
+                    onChange={(e) => setIncludeStructureTemplates(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                  />
+                </div>
+                <div className="flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black flex items-center gap-1.5">
+                      <Bookmark size={14} className="text-blue-500" />
+                      Szablony Struktury Szkoły
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300">
+                      {structureTemplates.length} szablonów
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                    Zapisane własne szablony klas, nauczycieli, gabinetów, przedmiotów i dyżurów.
                   </p>
                 </div>
               </label>

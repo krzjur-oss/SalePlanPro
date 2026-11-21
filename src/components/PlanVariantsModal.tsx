@@ -15,6 +15,7 @@ import {
   HelpCircle, ShieldCheck, CheckCheck, Columns2
 } from 'lucide-react';
 import { uid, downloadFile } from '../utils';
+import { requestAlert, requestConfirm } from '../services/confirmDialog';
 
 const DAYS = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek'];
 
@@ -399,7 +400,7 @@ export default function PlanVariantsModal({
   };
 
   // Handle delete
-  const handleDeleteVariant = (variantId: string) => {
+  const handleDeleteVariant = async (variantId: string) => {
     if (planVariants.length <= 1) {
       onShowNotification?.('Nie można usunąć jedynego wariantu planu.', 'err');
       return;
@@ -410,7 +411,12 @@ export default function PlanVariantsModal({
     }
 
     const target = planVariants.find(v => v.id === variantId);
-    if (!confirm(`Czy na pewno chcesz trwale usunąć wariant „${target?.name || 'wybrany'}”?`)) {
+    if (!(await requestConfirm({
+      title: 'Usuń wariant planu',
+      message: `Czy na pewno chcesz trwale usunąć wariant „${target?.name || 'wybrany'}”?`,
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) {
       return;
     }
 
@@ -432,7 +438,7 @@ export default function PlanVariantsModal({
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const parsed = JSON.parse(ev.target?.result as string) as PlanVariant;
         if (!parsed || !parsed.name || !parsed.data || !parsed.data.lessons) {
@@ -449,8 +455,13 @@ export default function PlanVariantsModal({
 
         onSaveVariants([...planVariants, newVar]);
         onShowNotification?.(`Zaimportowano wariant: „${newVar.name}”.`, 'success');
-      } catch (err: any) {
-        alert(`Błąd podczas importu wariantu: ${err?.message || 'Niepoprawny format pliku'}`);
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : 'Niepoprawny format pliku';
+        await requestAlert({
+          title: 'Błąd importu wariantu',
+          message: `Błąd podczas importu wariantu: ${errMsg}`,
+          tone: 'danger',
+        });
       }
     };
     reader.readAsText(file);
@@ -458,11 +469,16 @@ export default function PlanVariantsModal({
   };
 
   // Selektywna synchronizacja klasy: kopiowanie planu klasy z wariantu B do A (lub odwrotnie)
-  const handleSyncClass = (fromVar: PlanVariant, toVar: PlanVariant, classId: string) => {
+  const handleSyncClass = async (fromVar: PlanVariant, toVar: PlanVariant, classId: string) => {
     const targetClass = pl.classes.find(c => c.id === classId);
     if (!targetClass) return;
 
-    if (!confirm(`Czy na pewno chcesz zastąpić rozkład lekcji klasy ${targetClass.name} w wariancie „${toVar.name}” danymi z wariantu „${fromVar.name}”?`)) {
+    if (!(await requestConfirm({
+      title: 'Zastąp rozkład klasy',
+      message: `Czy na pewno chcesz zastąpić rozkład lekcji klasy ${targetClass.name} w wariancie „${toVar.name}” danymi z wariantu „${fromVar.name}”?`,
+      confirmLabel: 'Zastąp rozkład',
+      tone: 'warning',
+    }))) {
       return;
     }
 
@@ -507,11 +523,16 @@ export default function PlanVariantsModal({
   };
 
   // Selektywna synchronizacja dyżurów: kopiowanie dyżurów nauczyciela z B do A (lub odwrotnie)
-  const handleSyncTeacherDuty = (fromVar: PlanVariant, toVar: PlanVariant, teacherAbbr: string) => {
+  const handleSyncTeacherDuty = async (fromVar: PlanVariant, toVar: PlanVariant, teacherAbbr: string) => {
     const teacher = pl.teachers.find(t => t.abbr.toLowerCase() === teacherAbbr.toLowerCase());
     const teacherName = teacher ? `${teacher.first} ${teacher.last} (${teacher.abbr})` : teacherAbbr;
 
-    if (!confirm(`Czy na pewno chcesz skopiować dyżury nauczyciela ${teacherName} z wariantu „${fromVar.name}” do wariantu „${toVar.name}”?`)) {
+    if (!(await requestConfirm({
+      title: 'Kopiuj dyżury nauczyciela',
+      message: `Czy na pewno chcesz skopiować dyżury nauczyciela ${teacherName} z wariantu „${fromVar.name}” do wariantu „${toVar.name}”?`,
+      confirmLabel: 'Skopiuj dyżury',
+      tone: 'warning',
+    }))) {
       return;
     }
 

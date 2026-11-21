@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import { 
-  AppState, SchedData, ArchiveEntry, SnapshotEntry, SchedCell, Assignment, Teacher, Subject, ClassRoom, AppEventLog, AutosaveVersion, Lesson, PlanVariant
+  AppState, SchedData, ArchiveEntry, SnapshotEntry, SchedCell, Assignment, Teacher, Subject, ClassRoom, AppEventLog, AutosaveVersion, Lesson, PlanVariant, SchoolStructureTemplate
 } from './types';
 import { 
   getDemoAppState, getDemoSchedData, downloadFile, getStorageSize, formatBytes, mergeClassNames 
@@ -34,6 +34,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { sanitizeAppState, ImportPayload } from './utils/mergeEngine';
 import { StateMeta, AppStateSchema, SchedDataSchema } from './utils/validationSchemas';
 import { anonymizeBackupPayload, AnonymizationSummary } from './utils/anonymization';
+import { validateTemplate } from './utils/structureTemplate';
 import { pruneSnapshots } from './utils/snapshotUtils';
 import { SalePlanLogoMark } from './components/SalePlanLogo';
 import { lazyWithRetry } from './utils/lazyWithRetry';
@@ -57,6 +58,8 @@ const PlanVariantsModal = lazyWithRetry(() => import('./components/PlanVariantsM
 const DualScreenMasterView = lazyWithRetry(() => import('./components/DualScreenMasterView'));
 const CompanionWindowView = lazyWithRetry(() => import('./components/CompanionWindowView'));
 import { SWUpdateBanner } from './components/SWUpdateBanner';
+import ConfirmDialogModal from './components/ConfirmDialogModal';
+import { requestConfirm } from './services/confirmDialog';
 import { multiTabStateService } from './services/multiTabStateService';
 import MultiTabConflictModal from './components/MultiTabConflictModal';
 import { MultiTabRefreshBanner } from './components/MultiTabRefreshBanner';
@@ -84,6 +87,18 @@ export const APP_TAB_NAMES: Record<string, string> = {
   o_programie: 'O programie',
   ustawienia_generatorow: 'Ustawienia generatorów'
 };
+
+function parseValidStructureTemplates(raw: unknown): SchoolStructureTemplate[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SchoolStructureTemplate[] = [];
+  for (const item of raw) {
+    const res = validateTemplate(item);
+    if (res.isValid && res.data) {
+      valid.push(res.data);
+    }
+  }
+  return valid;
+}
 
 function sortAppState(rawInput: unknown): AppState {
   // Always sanitize first to ensure completely valid schema defaults
@@ -341,6 +356,11 @@ export default function App() {
 
   const [showVariantsModal, setShowVariantsModal] = useState<boolean>(false);
 
+  const [structureTemplatesForBackup, setStructureTemplatesForBackup] = useState<SchoolStructureTemplate[]>(() => {
+    const saved = getStorageItemSync<unknown>(STORAGE_KEYS.STRUCTURE_TEMPLATES);
+    return parseValidStructureTemplates(saved);
+  });
+
   const [storageStats, setStorageStats] = useState<StorageStatistics>({
     usedBytes: getStorageSize(),
     quotaBytes: 1024 * 1024 * 1024,
@@ -573,9 +593,13 @@ export default function App() {
           }
         } else {
           // Encryption inactive: ask user whether to restore data from backup
-          const shouldRestore = window.confirm(
-            `Wykryto kopię zapasową danych z nieukończonej próby szyfrowania bazy danych. Czy chcesz przywrócić dane z tej kopii zapasowej?`
-          );
+          const shouldRestore = await requestConfirm({
+            title: 'Odzyskiwanie danych przed szyfrowaniem',
+            message: 'Wykryto kopię zapasową danych z nieukończonej próby szyfrowania bazy danych. Czy chcesz przywrócić dane z tej kopii zapasowej?',
+            confirmLabel: 'Przywróć dane',
+            cancelLabel: 'Nie przywracaj',
+            tone: 'warning',
+          });
           if (shouldRestore) {
             for (const [k, v] of Object.entries(preBackup.data)) {
               await setStorageItem(k, v);
@@ -583,7 +607,13 @@ export default function App() {
             await removeRawItem(STORAGE_KEYS.PRE_ENCRYPTION_BACKUP);
             notify('Przywrócono dane z kopii zapasowej sprzed próby szyfrowania.', 'ok');
           } else {
-            const shouldDiscard = window.confirm('Czy usunąć tę kopię zapasową?');
+            const shouldDiscard = await requestConfirm({
+              title: 'Usuwanie kopii awaryjnej',
+              message: 'Czy usunąć tę kopię zapasową?',
+              confirmLabel: 'Tak, usuń',
+              cancelLabel: 'Zachowaj',
+              tone: 'danger',
+            });
             if (shouldDiscard) {
               await removeRawItem(STORAGE_KEYS.PRE_ENCRYPTION_BACKUP);
             }
@@ -746,6 +776,13 @@ export default function App() {
         setActiveVariantId(idbActiveVarId);
       }
 
+      try {
+        const rawTemplates = await getStorageItem<unknown>(STORAGE_KEYS.STRUCTURE_TEMPLATES);
+        setStructureTemplatesForBackup(parseValidStructureTemplates(rawTemplates));
+      } catch {
+        setStructureTemplatesForBackup([]);
+      }
+
       const stats = await getDetailedStorageStats();
       setStorageStats(stats);
       success = true;
@@ -846,10 +883,12 @@ export default function App() {
     setStorageReady(false);
     handleUpdateAppState(getDemoAppState());
     setSchedData({});
+    setStructureTemplatesForBackup([]);
     await setStorageItem(STORAGE_KEYS.APP_STATE, getDemoAppState());
     await setStorageItem(STORAGE_KEYS.SCHED_DATA, {});
+    await setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, []);
     refreshStorageStats();
-    notify('Zresetowano blokadę bazy danych i wczytano dane demonstracyjne.', 'ok');
+    notify('Zresetowano całą blokadę bazy danych i wczytano dane demonstracyjne.', 'ok');
     try {
       window.location.reload();
     } catch {}
@@ -1489,7 +1528,7 @@ export default function App() {
     }
   };
 
-  const CURRENT_VERSION = '3.16.0';
+  const CURRENT_VERSION = '3.17.0';
   const [showVersionToast, setShowVersionToast] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
 
@@ -1589,12 +1628,14 @@ export default function App() {
     archive: ArchiveEntry[];
     snapshots: SnapshotEntry[];
     historyLogs: AppEventLog[];
+    structureTemplates?: SchoolStructureTemplate[];
   }>({
     appState,
     schedData,
     archive,
     snapshots,
-    historyLogs
+    historyLogs,
+    structureTemplates: structureTemplatesForBackup
   });
 
   // lastValidBackupRef jest aktualizowany TYLKO bezpośrednio przed operacjami importu lub przywracania danych
@@ -1621,12 +1662,18 @@ export default function App() {
         setArchive(backup.archive);
         setSnapshots(backup.snapshots);
         setHistoryLogs(backup.historyLogs);
+        if (backup.structureTemplates !== undefined) {
+          setStructureTemplatesForBackup(backup.structureTemplates);
+        }
 
         await Promise.all([
           persistAppStateAndSchedWithConflictCheck(backup.appState, backup.schedData, { forceOverwrite: true }),
           setStorageItem(STORAGE_KEYS.ARCHIVE, backup.archive),
           setStorageItem(STORAGE_KEYS.SNAPSHOTS, backup.snapshots),
-          setStorageItem(STORAGE_KEYS.HISTORY_LOGS, backup.historyLogs)
+          setStorageItem(STORAGE_KEYS.HISTORY_LOGS, backup.historyLogs),
+          ...(backup.structureTemplates !== undefined
+            ? [setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, backup.structureTemplates)]
+            : [])
         ]);
         refreshStorageStats();
       }
@@ -1647,6 +1694,15 @@ export default function App() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [pendingImportFiles, setPendingImportFiles] = useState<{ name: string; content: string }[]>([]);
+
+  useEffect(() => {
+    if (!storageReady || isLocked || (!showExportModal && !showImportModal)) return;
+    getStorageItem<unknown>(STORAGE_KEYS.STRUCTURE_TEMPLATES)
+      .then((raw) => {
+        setStructureTemplatesForBackup(parseValidStructureTemplates(raw));
+      })
+      .catch(() => {});
+  }, [showExportModal, showImportModal, storageReady, isLocked]);
 
   const handleUpdateAppState = (newState: AppState | ((prev: AppState) => AppState)) => {
     setAppState(prev => {
@@ -2172,8 +2228,14 @@ export default function App() {
   }, [handleUndo, handleRedo, isPresentationMode]);
 
   // ── BRIDGING/IMPORT SESSIONS FROM ETAP 1 TO ETAP 2 ──
-  const handleImportFromPlanKlas = () => {
-    if (!confirm('Czy chcesz przetransferować siatkę zajęć z Planu Klas do Planu Sal? Spowoduje to nadpisanie bieżącego układu sal dla wspólnych slotów lekcyjnych.')) return;
+  const handleImportFromPlanKlas = async () => {
+    const confirmed = await requestConfirm({
+      title: 'Transfer siatki lekcji',
+      message: 'Czy chcesz przetransferować siatkę zajęć z Planu Klas do Planu Sal? Spowoduje to nadpisanie bieżącego układu sal dla wspólnych slotów lekcyjnych.',
+      confirmLabel: 'Przetransferuj',
+      tone: 'warning',
+    });
+    if (!confirmed) return;
 
     pushToUndo(schedData);
 
@@ -2449,6 +2511,10 @@ export default function App() {
 
   const handleRestoreSnapshotState = async (restoredAppState: AppState, restoredSchedData: SchedData) => {
     const startTime = performance.now();
+    const currentTemplatesRaw = await getStorageItem<unknown>(STORAGE_KEYS.STRUCTURE_TEMPLATES).catch(() => null);
+    const currentTemplates = Array.isArray(currentTemplatesRaw)
+      ? parseValidStructureTemplates(currentTemplatesRaw)
+      : structureTemplatesForBackup;
 
     // Aktualizacja lastValidBackupRef TYLKO przed importem/przywracaniem stanu
     lastValidBackupRef.current = {
@@ -2456,7 +2522,8 @@ export default function App() {
       schedData: JSON.parse(JSON.stringify(schedData)),
       archive: JSON.parse(JSON.stringify(archive)),
       snapshots: JSON.parse(JSON.stringify(snapshots)),
-      historyLogs: JSON.parse(JSON.stringify(historyLogs))
+      historyLogs: JSON.parse(JSON.stringify(historyLogs)),
+      structureTemplates: JSON.parse(JSON.stringify(currentTemplates))
     };
 
     setIsRestoring(true);
@@ -2500,13 +2567,19 @@ export default function App() {
         setArchive(backup.archive);
         setSnapshots(backup.snapshots);
         setHistoryLogs(backup.historyLogs);
+        if (backup.structureTemplates !== undefined) {
+          setStructureTemplatesForBackup(backup.structureTemplates);
+        }
 
         await Promise.all([
           setStorageItem(STORAGE_KEYS.APP_STATE, backup.appState),
           setStorageItem(STORAGE_KEYS.SCHED_DATA, backup.schedData),
           setStorageItem(STORAGE_KEYS.ARCHIVE, backup.archive),
           setStorageItem(STORAGE_KEYS.SNAPSHOTS, backup.snapshots),
-          setStorageItem(STORAGE_KEYS.HISTORY_LOGS, backup.historyLogs)
+          setStorageItem(STORAGE_KEYS.HISTORY_LOGS, backup.historyLogs),
+          ...(backup.structureTemplates !== undefined
+            ? [setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, backup.structureTemplates)]
+            : [])
         ]);
         refreshStorageStats();
       }
@@ -2549,6 +2622,13 @@ export default function App() {
     }
     if (options.includeHistoryLogs) {
       backupObj.historyLogs = historyLogs;
+    }
+    if (options.includeStructureTemplates) {
+      const freshRaw = await getStorageItem<unknown>(STORAGE_KEYS.STRUCTURE_TEMPLATES).catch(() => null);
+      const validFresh = Array.isArray(freshRaw)
+        ? parseValidStructureTemplates(freshRaw)
+        : structureTemplatesForBackup;
+      backupObj.structureTemplates = validFresh;
     }
 
     let isAnonymized = false;
@@ -2631,15 +2711,22 @@ export default function App() {
     mergedArchive: ArchiveEntry[];
     mergedSnapshots: SnapshotEntry[];
     mergedLogs: AppEventLog[];
+    mergedStructureTemplates?: SchoolStructureTemplate[];
     overallReport: string[];
   }) => {
+    const currentTemplatesRaw = await getStorageItem<unknown>(STORAGE_KEYS.STRUCTURE_TEMPLATES).catch(() => null);
+    const currentTemplates = Array.isArray(currentTemplatesRaw)
+      ? parseValidStructureTemplates(currentTemplatesRaw)
+      : structureTemplatesForBackup;
+
     // Aktualizacja lastValidBackupRef TYLKO przed importem/przywracaniem stanu
     lastValidBackupRef.current = {
       appState: JSON.parse(JSON.stringify(appState)),
       schedData: JSON.parse(JSON.stringify(schedData)),
       archive: JSON.parse(JSON.stringify(archive)),
       snapshots: JSON.parse(JSON.stringify(snapshots)),
-      historyLogs: JSON.parse(JSON.stringify(historyLogs))
+      historyLogs: JSON.parse(JSON.stringify(historyLogs)),
+      structureTemplates: JSON.parse(JSON.stringify(currentTemplates))
     };
 
     setIsRestoring(true);
@@ -2656,12 +2743,18 @@ export default function App() {
       const prunedMergedSnapshots = pruneSnapshots(result.mergedSnapshots);
       setSnapshots(prunedMergedSnapshots);
       setHistoryLogs(result.mergedLogs);
+      if (result.mergedStructureTemplates !== undefined) {
+        setStructureTemplatesForBackup(result.mergedStructureTemplates);
+      }
 
       await Promise.all([
         persistAppStateAndSchedWithConflictCheck(sanitizedState, sanitizedSched, { forceOverwrite: true }),
         setStorageItem(STORAGE_KEYS.ARCHIVE, result.mergedArchive),
         setStorageItem(STORAGE_KEYS.SNAPSHOTS, prunedMergedSnapshots),
-        setStorageItem(STORAGE_KEYS.HISTORY_LOGS, result.mergedLogs)
+        setStorageItem(STORAGE_KEYS.HISTORY_LOGS, result.mergedLogs),
+        ...(result.mergedStructureTemplates !== undefined
+          ? [setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, result.mergedStructureTemplates)]
+          : [])
       ]);
 
       refreshStorageStats();
@@ -2688,12 +2781,18 @@ export default function App() {
         setArchive(backup.archive);
         setSnapshots(backup.snapshots);
         setHistoryLogs(backup.historyLogs);
+        if (backup.structureTemplates !== undefined) {
+          setStructureTemplatesForBackup(backup.structureTemplates);
+        }
 
         await Promise.all([
           persistAppStateAndSchedWithConflictCheck(backup.appState, backup.schedData, { forceOverwrite: true }),
           setStorageItem(STORAGE_KEYS.ARCHIVE, backup.archive),
           setStorageItem(STORAGE_KEYS.SNAPSHOTS, backup.snapshots),
-          setStorageItem(STORAGE_KEYS.HISTORY_LOGS, backup.historyLogs)
+          setStorageItem(STORAGE_KEYS.HISTORY_LOGS, backup.historyLogs),
+          ...(backup.structureTemplates !== undefined
+            ? [setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, backup.structureTemplates)]
+            : [])
         ]);
         refreshStorageStats();
       }
@@ -2712,13 +2811,21 @@ export default function App() {
   };
 
   const handleResetTimetable = async () => {
-    if (!confirm('Czy jesteś PEWIEN, że chcesz zresetować cały plan lekcji, czyścić gabinety oraz dyżury?')) return;
+    const confirmed = await requestConfirm({
+      title: 'Reset całej konfiguracji',
+      message: 'Czy jesteś PEWIEN, że chcesz zresetować cały plan lekcji, czyścić gabinety oraz dyżury?',
+      confirmLabel: 'Resetuj wszystko',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     pushToUndo(schedData);
     handleUpdateAppState(getDemoAppState());
     setSchedData({});
+    setStructureTemplatesForBackup([]);
     await clearAllStorage();
     await setStorageItem(STORAGE_KEYS.APP_STATE, getDemoAppState());
     await setStorageItem(STORAGE_KEYS.SCHED_DATA, {});
+    await setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, []);
     refreshStorageStats();
     notify('Zresetowano całą konfigurację programu', 'ok');
     addEventLog(
@@ -2731,40 +2838,46 @@ export default function App() {
   // Gdy szyfrowanie bazy jest aktywne a sesja zablokowana, wyświetl wyłącznie ekran odblokowania
   if (isLocked) {
     return (
-      <UnlockScreen
-        onUnlocked={handleUnlocked}
-        onResetDatabase={handleEmergencyReset}
-      />
+      <>
+        <UnlockScreen
+          onUnlocked={handleUnlocked}
+          onResetDatabase={handleEmergencyReset}
+        />
+        <ConfirmDialogModal />
+      </>
     );
   }
 
   // W trybie bezpośredniego podglądu z kodu QR (?view=mobile_plan) renderuj natychmiast MobilePlanViewer
   if (isMobilePlanMode) {
     return (
-      <Suspense fallback={
-        <div className="h-screen w-screen flex items-center justify-center bg-slate-950 text-slate-100 font-sans">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-8 h-8 border-3 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
-            <p className="text-sm font-semibold">Ładowanie planu mobilnego...</p>
+      <>
+        <Suspense fallback={
+          <div className="h-screen w-screen flex items-center justify-center bg-slate-950 text-slate-100 font-sans">
+            <div className="flex flex-col items-center gap-3">
+              <div className="w-8 h-8 border-3 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+              <p className="text-sm font-semibold">Ładowanie planu mobilnego...</p>
+            </div>
           </div>
-        </div>
-      }>
-        <MobilePlanViewer
-          appState={appState}
-          schedData={schedData}
-          onBackToApp={() => {
-            setIsMobilePlanMode(false);
-            if (typeof window !== 'undefined') {
-              const url = new URL(window.location.href);
-              url.searchParams.delete('view');
-              url.searchParams.delete('type');
-              url.searchParams.delete('id');
-              url.searchParams.delete('yk');
-              window.history.pushState({}, '', url.toString());
-            }
-          }}
-        />
-      </Suspense>
+        }>
+          <MobilePlanViewer
+            appState={appState}
+            schedData={schedData}
+            onBackToApp={() => {
+              setIsMobilePlanMode(false);
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('view');
+                url.searchParams.delete('type');
+                url.searchParams.delete('id');
+                url.searchParams.delete('yk');
+                window.history.pushState({}, '', url.toString());
+              }
+            }}
+          />
+        </Suspense>
+        <ConfirmDialogModal />
+      </>
     );
   }
 
@@ -2787,6 +2900,7 @@ export default function App() {
             initialActiveVariant={activeVariant}
           />
         </Suspense>
+        <ConfirmDialogModal />
       </>
     );
   }
@@ -3320,6 +3434,8 @@ export default function App() {
                         onNavigateToTab={(tab) => setCurrentTab(tab)}
                         archive={archive}
                         onChangeArchive={handleUpdateArchive}
+                        schedData={schedData}
+                        onChangeSchedData={handleUpdateSchedData}
                       />
                     )}
                     {currentTab === 'plan_klas' && (
@@ -3550,6 +3666,7 @@ export default function App() {
         archive={archive}
         snapshots={snapshots}
         historyLogs={historyLogs}
+        structureTemplates={structureTemplatesForBackup}
       />
 
       <ImportModal
@@ -3564,6 +3681,7 @@ export default function App() {
         currentArchive={archive}
         currentSnapshots={snapshots}
         currentHistoryLogs={historyLogs}
+        currentStructureTemplates={structureTemplatesForBackup}
         onExecuteMultiImport={handleExecuteMultiImport}
       />
 
@@ -3653,7 +3771,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={async () => {
-                  if (confirm('Czy na pewno chcesz zastąpić uszkodzone dane stanem początkowym? Ta operacja jest nieodwracalna.')) {
+                  const confirmed = await requestConfirm({
+                    title: 'Zastąpienie uszkodzonych danych',
+                    message: 'Czy na pewno chcesz zastąpić uszkodzone dane stanem początkowym? Ta operacja jest nieodwracalna.',
+                    confirmLabel: 'Zastąp',
+                    tone: 'danger',
+                  });
+                  if (confirmed) {
                     const keyToReset = corruptDataModal.key;
                     setCorruptDataModal(null);
                     setStorageInitError(null);
@@ -3673,6 +3797,7 @@ export default function App() {
                     else if (keyToReset === STORAGE_KEYS.PLAN_VARIANTS) fallbackVal = planVariants;
                     else if (keyToReset === STORAGE_KEYS.ARCHIVE) { fallbackVal = []; setArchive([]); }
                     else if (keyToReset === STORAGE_KEYS.SNAPSHOTS) { fallbackVal = []; setSnapshots([]); }
+                    else if (keyToReset === STORAGE_KEYS.STRUCTURE_TEMPLATES) { fallbackVal = []; setStructureTemplatesForBackup([]); }
                     else if (keyToReset === STORAGE_KEYS.AUTOSAVE_VERSIONS) {
                       fallbackVal = [];
                       setAutosaveVersions([]);
@@ -3751,9 +3876,9 @@ export default function App() {
                     <X size={15} />
                   </button>
                 </div>
-                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.16.0!</h4>
+                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.17.0!</h4>
                 <p className="text-[10.5px] text-slate-400 font-medium leading-relaxed">
-                  Ujednolicony model lekcji (lessonDisplay), pełna obsługa wieloslotowych dyżurów w Kiosku, Mobilu i Wydrukach, kompletne wydruki grup i wspomagających dla klas, sal i nauczycieli oraz czytelniejsze etykiety i notatki w Planie Klas i Sal.
+                  Szablony Struktury Szkoły v2 (selekcja pojedynczych elementów, podgląd i normalizacja referencji), wspólny silnik awansu klas (również rzymskich I–VIII), ochrona RODO uczniów SPE z szyfrowanym eksportem JSON oraz spójne okna potwierdzeń aplikacji.
                 </p>
                 <div className="pt-2 flex items-center gap-2">
                   <button
@@ -3775,6 +3900,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      <ConfirmDialogModal />
     </div>
   );
 }

@@ -21,6 +21,7 @@ import {
 import { persistAppStateAndSchedWithConflictCheck } from '../services/persistence';
 import { decryptText, isEncryptedBackup } from '../lib/crypto';
 import { sanitizeAppState } from '../utils/mergeEngine';
+import { requestConfirm } from '../services/confirmDialog';
 
 interface UnlockScreenProps {
   onUnlocked: () => void | Promise<void>;
@@ -182,7 +183,13 @@ export default function UnlockScreen({ onUnlocked, onResetDatabase }: UnlockScre
   };
 
   const handleQuickReset = async () => {
-    if (window.confirm('Czy na pewno chcesz usunąć hasło blokady i otworzyć program z danymi demonstracyjnymi (demo)?')) {
+    const confirmed = await requestConfirm({
+      title: 'Usunięcie hasła blokady',
+      message: 'Czy na pewno chcesz usunąć hasło blokady i otworzyć program z danymi demonstracyjnymi (demo)?',
+      confirmLabel: 'Resetuj do demo',
+      tone: 'danger',
+    });
+    if (confirmed) {
       setIsResetting(true);
       try {
         removeStorageEncryptionMeta();

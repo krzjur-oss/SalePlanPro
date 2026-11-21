@@ -23,6 +23,7 @@ import {
   isPESubject, 
   PESupervisionResult 
 } from '../utils/peDuty';
+import { requestConfirm } from '../services/confirmDialog';
 import { calculateTeacherWorkload } from '../utils/workloadUtils';
 import {
   autoAssignDuties,
@@ -442,8 +443,14 @@ export default function Dyzury({ appState, onChangeAppState, schedData, onNaviga
     setNewPlaceIsTransitional(false);
   };
 
-  const handleRemovePlace = (id: string) => {
-    if (!confirm('Czy na pewno chcesz usunąć to miejsce dyżuru? Skasuje to również zaplanowane w nim dyżury.')) return;
+  const handleRemovePlace = async (id: string) => {
+    const confirmed = await requestConfirm({
+      title: 'Usuwanie miejsca dyżuru',
+      message: 'Czy na pewno chcesz usunąć to miejsce dyżuru? Skasuje to również zaplanowane w nim dyżury.',
+      confirmLabel: 'Usuń miejsce',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
 
     if (editingPlaceId === id) {
       handleCancelEditPlace();
@@ -675,8 +682,14 @@ export default function Dyzury({ appState, onChangeAppState, schedData, onNaviga
     notify('Dodano dyżur przed lekcjami skoordynowany z rozpoczęciem zajęć!');
   };
 
-  const handleRemoveBreak = (num: number) => {
-    if (!confirm('Czy na pewno chcesz usunąć tę przerwę?')) return;
+  const handleRemoveBreak = async (num: number) => {
+    const confirmed = await requestConfirm({
+      title: 'Usuwanie przerwy',
+      message: 'Czy na pewno chcesz usunąć tę przerwę?',
+      confirmLabel: 'Usuń przerwę',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
 
     if (editingBreakNum === num) {
       handleCancelEditBreak();
@@ -923,8 +936,14 @@ export default function Dyzury({ appState, onChangeAppState, schedData, onNaviga
   };
 
   // Usunięcie wszystkich oznaczeń zbędnych dyżurów z tygodnia
-  const handleClearAllUnneeded = () => {
-    if (!confirm('Czy na pewno chcesz usunąć wszystkie oznaczenia zbędnych dyżurów z całego tygodnia?')) return;
+  const handleClearAllUnneeded = async () => {
+    const confirmed = await requestConfirm({
+      title: 'Przywracanie dyżurów',
+      message: 'Czy na pewno chcesz usunąć wszystkie oznaczenia zbędnych dyżurów z całego tygodnia?',
+      confirmLabel: 'Usuń oznaczenia',
+      tone: 'warning',
+    });
+    if (!confirmed) return;
     const nextHarm = { ...dyz.harmonogram };
     let removedCount = 0;
     Object.keys(nextHarm).forEach(key => {
@@ -943,8 +962,14 @@ export default function Dyzury({ appState, onChangeAppState, schedData, onNaviga
     notify(`Przywrócono ${removedCount} dyżurów jako wymagane`);
   };
 
-  const handleClearDuties = () => {
-    if (!confirm('Czy na pewno chcesz usunąć wszystkie dyżury z całego tygodnia? (Zablokowane również)')) return;
+  const handleClearDuties = async () => {
+    const confirmed = await requestConfirm({
+      title: 'Czyszczenie wszystkich dyżurów',
+      message: 'Czy na pewno chcesz usunąć wszystkie dyżury z całego tygodnia? (Zablokowane również)',
+      confirmLabel: 'Wyczyść dyżury',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
 
     onChangeAppState({
       ...appState,

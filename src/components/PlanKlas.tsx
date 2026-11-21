@@ -24,6 +24,7 @@ import { PlanKlasTeachersTab } from './planKlas/PlanKlasTeachersTab';
 import { PlanKlasSpeSlotModal } from './planKlas/PlanKlasSpeSlotModal';
 import { PlanKlasEditCellModal } from './planKlas/PlanKlasEditCellModal';
 import { detectConflicts, detectConflictsMap } from '../utils/conflictEngine';
+import { requestAlert, requestConfirm } from '../services/confirmDialog';
 
 const PALETTE_COLORS = [
   '#2563eb', '#1d4ed8', '#3b82f6', '#60a5fa', // Blues
@@ -736,9 +737,14 @@ export default function PlanKlas({
     setActiveClassId(classId);
   };
 
-  const handleRemoveClass = (id: string, e: React.MouseEvent) => {
+  const handleRemoveClass = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Czy na pewno chcesz usunąć tę klasę wraz ze wszystkimi jej zajęciami?')) return;
+    if (!(await requestConfirm({
+      title: 'Usuń klasę',
+      message: 'Czy na pewno chcesz usunąć tę klasę wraz ze wszystkimi jej zajęciami?',
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) return;
 
     const updatedPL = {
       ...pl,
@@ -822,7 +828,7 @@ export default function PlanKlas({
     }
   };
 
-  const handleAddTeacher = (e: React.FormEvent) => {
+  const handleAddTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTeacherLast.trim() || !newTeacherAbbr.trim()) return;
 
@@ -830,7 +836,11 @@ export default function PlanKlas({
 
     // Weryfikacja unikalności skrótu
     if (pl.teachers.some(t => t.id !== editingTeacherId && t.abbr.toUpperCase() === formattedAbbr)) {
-      alert('Ten skrót nauczyciela jest już zajęty!');
+      await requestAlert({
+        title: 'Duplikat skrótu',
+        message: 'Ten skrót nauczyciela jest już zajęty!',
+        tone: 'warning',
+      });
       return;
     }
 
@@ -906,8 +916,13 @@ export default function PlanKlas({
     }
   };
 
-  const handleRemoveTeacher = (id: string) => {
-    if (!confirm('Czy na pewno chcesz usunąć tego nauczyciela? Usunie to również jego przydziały lekcyjne.')) {
+  const handleRemoveTeacher = async (id: string) => {
+    if (!(await requestConfirm({
+      title: 'Usuń nauczyciela',
+      message: 'Czy na pewno chcesz usunąć tego nauczyciela? Usunie to również jego przydziały lekcyjne.',
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) {
       return;
     }
 
@@ -1127,8 +1142,13 @@ export default function PlanKlas({
     setAssignLinkedClasses([]);
   };
 
-  const handleRemoveAssignment = (id: string) => {
-    if (!confirm('Czy na pewno chcesz usunąć to przypisanie?')) return;
+  const handleRemoveAssignment = async (id: string) => {
+    if (!(await requestConfirm({
+      title: 'Usuń przypisanie',
+      message: 'Czy na pewno chcesz usunąć to przypisanie?',
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) return;
 
     const updatedPL = {
       ...pl,
@@ -1193,7 +1213,7 @@ export default function PlanKlas({
     }).filter((item): item is typeof item & { asg: Assignment } => !!item.asg);
   };
 
-  const placeAssignmentOnCell = (assignId: string, day: number, hour: number, targetClassId?: string) => {
+  const placeAssignmentOnCell = async (assignId: string, day: number, hour: number, targetClassId?: string) => {
     const classIdToUse = targetClassId || activeClassId;
     if (!assignId || !classIdToUse) return;
 
@@ -1204,7 +1224,12 @@ export default function PlanKlas({
     if (asg) {
       const placed = placedHours[assignId] || 0;
       if (placed >= asg.hoursPerWeek) {
-        if (!confirm(`Zrealizowano już limit ${asg.hoursPerWeek} godzin dla tego przydziału. Czy umieścić nadwymiarowo?`)) {
+        if (!(await requestConfirm({
+          title: 'Przekroczony limit godzin',
+          message: `Zrealizowano już limit ${asg.hoursPerWeek} godzin dla tego przydziału. Czy umieścić nadwymiarowo?`,
+          confirmLabel: 'Umieść nadwymiarowo',
+          tone: 'warning',
+        }))) {
           return;
         }
       }
@@ -1354,7 +1379,12 @@ export default function PlanKlas({
       const dayName = DAYS[day] || `Dzień ${day + 1}`;
       const hourNum = pl.hours[hour]?.num || (hour + 1);
       const confirmMsg = `W wybranym terminie (${dayName}, lekcja ${hourNum}) znajdują się już lekcje:\n${removedDescriptions.join('\n')}\n\nCzy na pewno chcesz zastąpić i usunąć te lekcje?`;
-      if (!window.confirm(confirmMsg)) {
+      if (!(await requestConfirm({
+        title: 'Zastąp lekcje w slocie',
+        message: confirmMsg,
+        confirmLabel: 'Zastąp lekcje',
+        tone: 'warning',
+      }))) {
         return;
       }
       keysToRemove.forEach(k => {
@@ -1623,9 +1653,14 @@ export default function PlanKlas({
     });
   };
 
-  const handleRemoveSpecialStudent = (id: string, e: React.MouseEvent) => {
+  const handleRemoveSpecialStudent = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Usunąć ucznia oraz powiązane z nim lekcje indywidualne?')) return;
+    if (!(await requestConfirm({
+      title: 'Usuń ucznia SPE',
+      message: 'Usunąć ucznia oraz powiązane z nim lekcje indywidualne?',
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) return;
 
     onChangeAppState({
       ...appState,
@@ -1672,8 +1707,13 @@ export default function PlanKlas({
     setSpecWithClass(false);
   };
 
-  const handleRemoveSpecialAssignment = (asgId: string) => {
-    if (!confirm('Czy na pewno chcesz usunąć to przypisanie zajęć?')) return;
+  const handleRemoveSpecialAssignment = async (asgId: string) => {
+    if (!(await requestConfirm({
+      title: 'Usuń przypisanie zajęć',
+      message: 'Czy na pewno chcesz usunąć to przypisanie zajęć?',
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) return;
     onChangeAppState({
       ...appState,
       planLekcji: {
@@ -2291,9 +2331,14 @@ export default function PlanKlas({
     notify(`Pomyślnie przydzielono ${assignedCount} godz. wsparcia dla ucznia (${teachersMap.get(targetTeacher)?.abbr || 'Wsparcie'}).`);
   };
 
-  const handleClearAllStudentAssignments = () => {
+  const handleClearAllStudentAssignments = async () => {
     if (!currentStudent) return;
-    if (!confirm(`Czy na pewno chcesz wyczyścić wszystkie przypisania wsparcia, zajęć 1:1 i zwolnień dla ucznia ${currentStudent.firstName} ${currentStudent.lastName}?`)) return;
+    if (!(await requestConfirm({
+      title: 'Wyczyść przypisania ucznia',
+      message: `Czy na pewno chcesz wyczyścić wszystkie przypisania wsparcia, zajęć 1:1 i zwolnień dla ucznia ${currentStudent.firstName} ${currentStudent.lastName}?`,
+      confirmLabel: 'Wyczyść wszystko',
+      tone: 'danger',
+    }))) return;
 
     let updatedLessons = { ...pl.lessons };
     if (currentStudent.classId) {

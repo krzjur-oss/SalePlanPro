@@ -14,13 +14,15 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Z_INDEX_CLASSES } from '../styles/zIndex';
+import { requestAlert } from '../services/confirmDialog';
 import { 
   AppState, 
   SchedData, 
   SchedCell,
   ArchiveEntry, 
   SnapshotEntry, 
-  AppEventLog 
+  AppEventLog,
+  SchoolStructureTemplate 
 } from '../types';
 import { decryptText, isEncryptedBackup } from '../lib/crypto';
 import { 
@@ -93,12 +95,14 @@ interface ImportModalProps {
   currentArchive: ArchiveEntry[];
   currentSnapshots: SnapshotEntry[];
   currentHistoryLogs: AppEventLog[];
+  currentStructureTemplates?: SchoolStructureTemplate[];
   onExecuteMultiImport: (result: {
     mergedState: AppState;
     mergedSched: SchedData;
     mergedArchive: ArchiveEntry[];
     mergedSnapshots: SnapshotEntry[];
     mergedLogs: AppEventLog[];
+    mergedStructureTemplates?: SchoolStructureTemplate[];
     overallReport: string[];
   }) => void;
 }
@@ -112,6 +116,7 @@ export default function ImportModal({
   currentArchive,
   currentSnapshots,
   currentHistoryLogs,
+  currentStructureTemplates = [],
   onExecuteMultiImport
 }: ImportModalProps) {
   const [files, setFiles] = useState<LoadedFileItem[]>([]);
@@ -448,6 +453,8 @@ export default function ImportModal({
         base.planSalStrategy = 'replace';
         base.dyzuryMode = 'all';
         base.dyzuryStrategy = 'replace';
+        base.importStructureTemplates = true;
+        base.structureTemplatesStrategy = 'replace';
       } else if (role === 'plan_klas') {
         base.importSchoolInfo = isFirst;
         base.importBuildingsAndFloors = isFirst;
@@ -461,6 +468,7 @@ export default function ImportModal({
         base.planSalScope = 'all'; // No room placements
         base.planSalStrategy = 'merge';
         base.dyzuryMode = 'none';
+        base.importStructureTemplates = false;
       } else if (role === 'sal_1_3') {
         base.importSchoolInfo = false;
         base.importBuildingsAndFloors = false;
@@ -474,6 +482,7 @@ export default function ImportModal({
         base.planSalScope = 'grades_1_3';
         base.planSalStrategy = 'merge';
         base.dyzuryMode = 'none';
+        base.importStructureTemplates = false;
       } else if (role === 'sal_4_8') {
         base.importSchoolInfo = false;
         base.importBuildingsAndFloors = false;
@@ -487,6 +496,7 @@ export default function ImportModal({
         base.planSalScope = 'grades_4_8';
         base.planSalStrategy = 'merge';
         base.dyzuryMode = 'none';
+        base.importStructureTemplates = false;
       } else if (role === 'sal_all') {
         base.importSchoolInfo = false;
         base.importBuildingsAndFloors = false;
@@ -500,6 +510,7 @@ export default function ImportModal({
         base.planSalScope = 'all';
         base.planSalStrategy = 'merge';
         base.dyzuryMode = 'none';
+        base.importStructureTemplates = false;
       } else if (role === 'dyzury') {
         base.importSchoolInfo = false;
         base.importBuildingsAndFloors = false;
@@ -512,6 +523,7 @@ export default function ImportModal({
         base.planSalScope = 'all';
         base.dyzuryMode = 'all';
         base.dyzuryStrategy = 'merge';
+        base.importStructureTemplates = false;
       }
 
       return {
@@ -554,6 +566,8 @@ export default function ImportModal({
         base.planSalStrategy = 'replace';
         base.dyzuryMode = stats.dutyEntries > 0 ? 'all' : 'none';
         base.dyzuryStrategy = 'replace';
+        base.importStructureTemplates = true;
+        base.structureTemplatesStrategy = 'replace';
       } else if (presetRole === 'sal_1_3') {
         base.importSchoolInfo = false;
         base.importBuildingsAndFloors = false;
@@ -567,6 +581,7 @@ export default function ImportModal({
         base.planSalScope = 'grades_1_3';
         base.planSalStrategy = 'merge';
         base.dyzuryMode = 'none';
+        base.importStructureTemplates = false;
       } else if (presetRole === 'sal_4_8') {
         base.importSchoolInfo = false;
         base.importBuildingsAndFloors = false;
@@ -580,6 +595,7 @@ export default function ImportModal({
         base.planSalScope = 'grades_4_8';
         base.planSalStrategy = 'merge';
         base.dyzuryMode = 'none';
+        base.importStructureTemplates = false;
       } else if (presetRole === 'dyzury') {
         base.importSchoolInfo = false;
         base.importBuildingsAndFloors = false;
@@ -592,6 +608,7 @@ export default function ImportModal({
         base.planSalScope = 'all';
         base.dyzuryMode = 'all';
         base.dyzuryStrategy = 'merge';
+        base.importStructureTemplates = false;
       }
 
       return {
@@ -673,7 +690,11 @@ export default function ImportModal({
     if (encFile) {
       setActiveFileId(encFile.id);
       setActiveTab('files');
-      alert(`Plik "${encFile.name}" posiada nagłówek wskazujący na szyfrowanie i wymaga podania hasła. Odszyfruj go przed wykonaniem scalenia danych.`);
+      await requestAlert({
+        title: 'Plik wymaga odszyfrowania',
+        message: `Plik "${encFile.name}" posiada nagłówek wskazujący na szyfrowanie i wymaga podania hasła. Odszyfruj go przed wykonaniem scalenia danych.`,
+        tone: 'warning',
+      });
       return;
     }
 
@@ -681,13 +702,21 @@ export default function ImportModal({
     if (invalidFile) {
       setActiveFileId(invalidFile.id);
       setActiveTab('files');
-      alert(`Plik "${invalidFile.name}" zawiera błędy walidacji schematu: ${invalidFile.validationErrors?.slice(0, 3).join('; ') || 'Niepoprawny format danych'}. Import został przerwany, aby zapobiec uszkodzeniu bazy.`);
+      await requestAlert({
+        title: 'Błąd walidacji pliku',
+        message: `Plik "${invalidFile.name}" zawiera błędy walidacji schematu: ${invalidFile.validationErrors?.slice(0, 3).join('; ') || 'Niepoprawny format danych'}. Import został przerwany, aby zapobiec uszkodzeniu bazy.`,
+        tone: 'danger',
+      });
       return;
     }
 
     const validConfigs = files.map(f => f.config).filter(Boolean) as FileMergeConfig[];
     if (validConfigs.length === 0) {
-      alert('Brak poprawnie skonfigurowanych plików do zaimportowania.');
+      await requestAlert({
+        title: 'Brak plików do importu',
+        message: 'Brak poprawnie skonfigurowanych plików do zaimportowania.',
+        tone: 'info',
+      });
       return;
     }
 
@@ -697,7 +726,8 @@ export default function ImportModal({
       currentArchive,
       currentSnapshots,
       currentHistoryLogs,
-      validConfigs
+      validConfigs,
+      currentStructureTemplates
     );
 
     onExecuteMultiImport(result);
@@ -1620,7 +1650,7 @@ export default function ImportModal({
                           </div>
 
                           {expandedSections.extra && (
-                            <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                               <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
                                 <input
                                   type="checkbox"
@@ -1650,6 +1680,29 @@ export default function ImportModal({
                                 />
                                 <span>Logi audytu ({activeStats.historyLogsCount})</span>
                               </label>
+
+                              <div className="space-y-1">
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(activeConfig.importStructureTemplates)}
+                                    onChange={(e) => updateActiveConfig(c => ({ ...c, importStructureTemplates: e.target.checked }))}
+                                    className="rounded text-indigo-600"
+                                  />
+                                  <span>Szablony struktury ({activeStats.structureTemplatesCount})</span>
+                                </label>
+                                {activeConfig.importStructureTemplates && (
+                                  <select
+                                    aria-label="Tryb importu szablonów struktury"
+                                    value={activeConfig.structureTemplatesStrategy || 'merge'}
+                                    onChange={(e) => updateActiveConfig(c => ({ ...c, structureTemplatesStrategy: e.target.value as MergeStrategy }))}
+                                    className="w-full text-[11px] font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1"
+                                  >
+                                    <option value="merge">Dołącz nowe do obecnych</option>
+                                    <option value="replace">Zastąp listę szablonów</option>
+                                  </select>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>

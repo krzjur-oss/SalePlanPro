@@ -5,6 +5,43 @@ Projekt stosuje konwencję wersjonowania semantycznego (SemVer) oraz standardy d
 
 ---
 
+## [3.17.0] — 2026-11-21
+### 🏗️ Szablony Struktury Szkoły v2, Selekcja Pojedynczych Elementów, Wspólny Awans Klas (I–VIII / Rzymskie), Normalizacja Referencji, Ochrona RODO i Wspólny Modal Potwierdzeń
+
+#### Nowości i Usprawnienia:
+*   **Szablony Struktury Szkoły v2 (`src/types.ts`, `src/utils/structureTemplate.ts`, `src/components/StructureTemplatesModal.tsx`)**:
+    *   Rozszerzono `SchoolStructureTemplate` o `schemaVersion: 2` oraz jawne flagi `contents` (`schoolInfo`, `timeslots`, `pensumConfig`, `infrastructure`, `subjects`, `teachers`, `supportStaff`, `classes`, `schoolGroups`, `specialStudents`, `homerooms`, `assignments`, `dutySpots`, `dutyBreaksSettings`, `generatorSettings`); przy zapisie pomijane są klucze niezaznaczonych sekcji zamiast zapisywania pustych tablic i obiektów.
+    *   Utworzono walidator `validateTemplate(raw)` oparty na schematach Zod (`src/utils/validationSchemas.ts`) z limitem rozmiaru pliku **5 MB** oraz funkcje `computeTemplateStats(structure)` i `computeTemplateTags(structure)` wyliczające statystyki i tagi wyłącznie ze struktury szablonu; błędne rekordy odczytywane z pamięci lub importowane z pliku są pomijane bez blokowania listy, a render wykorzystuje bezpieczne fallbacki.
+    *   Przy wdrażaniu sekcje są warunkowane przez `template.contents` (dla szablonów v1 wyliczane z niepustości pól), a sekcje nieobecne w szablonie są automatycznie odznaczone i wyszarzone.
+    *   Wydzielono wbudowane wzorce do `src/data/builtinStructureTemplates.ts`, naprawiono dane wzorca `builtin_lo_standard` (30 nauczycieli, 22 sale, 20 przedmiotów, 6 miejsc dyżurów) oraz dodano testy spójności wzorców.
+*   **Wybór na Poziomie Elementów, Zależności, Podgląd i CRUD (`StructureTemplatesModal.tsx`, `structureTemplate.ts`)**:
+    *   Rozdzielono kategorie szablonu na niezależne sekcje: **Klasy** / **Grupy szkolne** / **Uczniowie SPE**, **Nauczyciele** / **Personel niepedagogiczny**, **Dane szkoły** / **Dzwonki** / **Pensum bazowe**, **Miejsca dyżurów** / **Przerwy i ustawienia dyżurów** oraz **Ustawienia generatora i role (`teacherConfigs`)**.
+    *   W zakładce **Zapisz** pod każdą kategorią dodano rozwijaną listę pojedynczych elementów z wyszukiwarką, licznikiem i akcjami *„Zaznacz wszystko / Odwróć”*.
+    *   Zaimplementowano aktywną zakładkę **Podgląd zawartości (`preview`)** z tabelą zawartości szablonu i możliwością odznaczania pojedynczych klas, nauczycieli, sal czy przydziałów przed wdrożeniem.
+    *   Dodano analizę zależności (`analyzeTemplateSelectionDependencies`, `resolveMissingAssignmentDependencies`) proponującą lub wymagającą dołączenia powiązanych elementów przy wyborze przydziałów, czyszczącą odwołania do niewybranych pozycji podczas zapisu, a także edycję nazwy/opisu/tagów, duplikowanie, aktualizację istniejącego szablonu bieżącą strukturą z ostrzeżeniem o nadpisaniu oraz kontrolę duplikatu nazwy.
+*   **Wspólny Silnik Awansu Klas (`src/utils/classPromotion.ts`, `KreatorSzkoly.tsx`, `StructureTemplatesModal.tsx`)**:
+    *   Wydzielono wspólną funkcję `promoteClasses(classes, { maxGrade, mode, schoolType })` usuwającą duplikację kodu z Kreatora Szkoły i Szablonów Struktury.
+    *   Wyliczanie `maxGrade` z typu szkoły (`sp=8`, `lo=4`, `tech=5`, `bs=3`) lub pola **„Najwyższa klasa w szkole”** (domyślnie maksymalny poziom w danych) z odrzuceniem klas przekraczających próg; pełna obsługa cyfr rzymskich (`I–VIII`), wzorców `„Klasa 5A”`, `„5a”`, `„1A (mat-fiz)”` oraz jawne raportowanie klas nierozpoznanych jako **„pominięte”**.
+    *   Automatyczne przemapowanie danych powiązanych: `homerooms` na nowe nazwy klas (`remapHomeroomsAfterPromotion`), zachowanie `assignments` dla klas promowanych oraz opcjonalne kopiowanie ramowych przydziałów z dotychczasowych klas pierwszych (`remapAssignmentsAfterPromotion`). Domyślny tryb to `exact` dla wzorców wbudowanych i bez `sourceYear`, a `promote` dla szablonów z bieżącego roku.
+*   **Ujednolicony Builder Roku Szkolnego i Normalizacja Referencji (`buildAppStateFromTemplate`, `normalizeAppStateReferences`, `buildNewSchoolYearAppState`)**:
+    *   Przebudowano wdrażanie szablonu oraz **„Kopiuj rok”** w Kreatorze Szkoły na jedną wspólną ścieżkę opartą na czystej funkcji `buildAppStateFromTemplate`.
+    *   Dodano normalizację referencji usuwającą osierocone przydziały (`classId`, `teacherId`, `subjectId`, `roomId`, `groupId`, `linkedClassIds`), `schoolGroups`, `specialStudents`, `homerooms` i `preferredRooms` z raportem odrzuconych elementów i przyczyn.
+    *   Przed zatwierdzeniem wyświetlane jest okno potwierdzenia **„Co się stanie?”** ze statystykami docelowymi, liczbą odrzuconych referencji i ostrzeżeniami o zależnościach; dodano walidację roku docelowego regexem `/^(\d{4})\/(\d{4})$/` (drugi rok = pierwszy + 1), wykrywanie kolizji z archiwum i `schedData` (nadpisz / wybierz inny rok / anuluj), blokadę `clearLessons = false` przy aktywnym awansie klas oraz zachowanie `generatorSettings` i pól meta (`revision` / `tabId`).
+*   **Jakość Kodu i Testy**:
+    *   Dodano kompleksowe testy jednostkowe i komponentowe (`StructureTemplatesModal.test.tsx`, `structureTemplate.test.ts`, `classPromotion.test.ts`, `builtinStructureTemplates.test.ts`, `ConfirmDialogModal.test.tsx`, `structureTemplatesBackup.test.ts`) — łącznie **41 plików, 334 testy**.
+    *   Obniżono próg budżetu użyć `any` w `scripts/check-any-budget.mjs` ze `184` do **`181`**.
+
+#### Bezpieczeństwo i Poprawki:
+*   **Ochrona Prywatności RODO i Szyfrowanie Szablonów (`anonymization.ts`, `BackupPasswordModal.tsx`, `App.tsx`)**:
+    *   Uczniowie SPE (`specialStudents`) są domyślnie odznaczeni pod osobną pozycją *„Uczniowie ze wsparciem (dane osobowe)”* z wyraźnym ostrzeżeniem RODO przy zaznaczeniu oraz dodatkowym potwierdzeniem przed eksportem lub wdrożeniem jako wzorzec.
+    *   Przy zapisie szablonu z nauczycieli usuwane są pola chwilowe (`substitutions`, `inactive`, `inactiveComment`); dodano opcję **„Anonimizuj nauczycieli”**, ostrzeżenie o jawnym tekście przy eksporcie JSON oraz opcjonalne szyfrowanie pliku szablonu hasłem (`BackupPasswordModal`).
+    *   Dołączono klucz `STRUCTURE_TEMPLATES` do pełnej kopii zapasowej (eksport/import w `App.tsx`, `ExportModal`, `ImportModal`) oraz procedury resetu danych.
+*   **Wspólny Modal Potwierdzeń i Bezpieczny Zapis (`ConfirmDialogModal.tsx`, `confirmDialog.ts`, `StructureTemplatesModal.tsx`)**:
+    *   Zastąpiono wszystkie natywne wywołania `window.confirm()` i `window.alert()` w aplikacji wspólnym, kolejkowym i dostępnym modalem potwierdzeń (`requestConfirm` / `requestAlert`).
+    *   Zabezpieczono operacje zapisu `setStorageItem` w `StructureTemplatesModal` blokami `try/catch` zgłaszającymi czytelny komunikat błędu zamiast fałszywego potwierdzenia zapisu.
+
+---
+
 ## [3.16.0] — 2026-11-19
 ### 🧩 Ujednolicony Opis Lekcji (`lessonDisplay`), Multi-Slotowe Dyżury we Wszystkich Widokach, Kompletne Wydruki Grup/Wspomagających i Czytelniejsze Siatki Klas/Sal
 

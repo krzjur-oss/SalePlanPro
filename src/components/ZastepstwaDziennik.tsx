@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { requestConfirm } from '../services/confirmDialog';
 import { 
   AppState, 
   SchedData, 
@@ -258,11 +259,17 @@ export default function ZastepstwaDziennik({
   };
 
   // ── USUWANIE NIEOBECNOŚCI ──
-  const handleDeleteAbsence = (absenceId: string) => {
+  const handleDeleteAbsence = async (absenceId: string) => {
     const abs = absences.find(a => a.id === absenceId);
     if (!abs) return;
 
-    if (!confirm(`Czy na pewno usunąć zgłoszenie nieobecności dla: ${abs.teacherName}?`)) {
+    const confirmed = await requestConfirm({
+      title: 'Usuwanie zgłoszenia nieobecności',
+      message: `Czy na pewno usunąć zgłoszenie nieobecności dla: ${abs.teacherName}?`,
+      confirmLabel: 'Usuń nieobecność',
+      tone: 'danger',
+    });
+    if (!confirmed) {
       return;
     }
 

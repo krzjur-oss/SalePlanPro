@@ -16,6 +16,7 @@ import {
 } from '../utils';
 import { isSportsFacility } from '../utils/roomUtils';
 import { isNIRoom } from './CompanionWindowView';
+import { requestAlert, requestConfirm } from '../services/confirmDialog';
 import { 
   ZoomIn, ZoomOut, RotateCcw, Trash2, X, AlertTriangle, 
   DoorOpen, Check, Building2, MapPin, Sparkles, Filter 
@@ -175,9 +176,13 @@ export default function DualScreen2PlanSal({
   };
 
   // Funkcja pomocnicza przypisująca lekcję do slotu sali
-  const handleAssignToRoom = (dayIdx: number, hourIdx: number, roomKey: string, roomName: string) => {
+  const handleAssignToRoom = async (dayIdx: number, hourIdx: number, roomKey: string, roomName: string) => {
     if (!highlightedLesson) {
-      alert('Wybierz najpierw zajęcie na Ekranie 1, aby przypisać je do tej sali.');
+      await requestAlert({
+        title: 'Brak wybranej lekcji',
+        message: 'Wybierz najpierw zajęcie na Ekranie 1, aby przypisać je do tej sali.',
+        tone: 'info',
+      });
       return;
     }
 
@@ -229,8 +234,14 @@ export default function DualScreen2PlanSal({
   };
 
   // Funkcja pomocnicza usuwająca wszystkie lekcje dla danej sali
-  const handleClearEntireRoom = (roomKey: string, roomName: string) => {
-    if (!confirm(`Czy na pewno chcesz wyczyścić wszystkie wpisy z sali "${roomName}" ze wszystkich dni i godzin?`)) return;
+  const handleClearEntireRoom = async (roomKey: string, roomName: string) => {
+    const confirmed = await requestConfirm({
+      title: 'Czyszczenie sali',
+      message: `Czy na pewno chcesz wyczyścić wszystkie wpisy z sali "${roomName}" ze wszystkich dni i godzin?`,
+      confirmLabel: 'Wyczyść salę',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
 
     const yearKey = appState.yearKey;
     const newSched: SchedData = JSON.parse(JSON.stringify(schedData || {}));
@@ -256,8 +267,14 @@ export default function DualScreen2PlanSal({
   };
 
   // Helper to clear all entries across ALL rooms
-  const handleClearAllRoomsSchedule = () => {
-    if (!confirm('Czy jesteś pewien, że chcesz wyczyścić WSZYSTKIE wpisy we wszystkich salach ze wszystkich dni? Ta operacja zwolni wszystkie sale.')) return;
+  const handleClearAllRoomsSchedule = async () => {
+    const confirmed = await requestConfirm({
+      title: 'Czyszczenie wszystkich sal',
+      message: 'Czy jesteś pewien, że chcesz wyczyścić WSZYSTKIE wpisy we wszystkich salach ze wszystkich dni? Ta operacja zwolni wszystkie sale.',
+      confirmLabel: 'Wyczyść wszystko',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
 
     const yearKey = appState.yearKey;
     const newSched: SchedData = {
@@ -572,8 +589,14 @@ export default function DualScreen2PlanSal({
                     >
                       <button
                         type="button"
-                        onClick={() => {
-                          if (!confirm(`Wyczyścić wszystkie sale w ${dayName} na lekcji ${hourIdx + 1}?`)) return;
+                        onClick={async () => {
+                          const confirmed = await requestConfirm({
+                            title: 'Czyszczenie godziny w salach',
+                            message: `Wyczyścić wszystkie sale w ${dayName} na lekcji ${hourIdx + 1}?`,
+                            confirmLabel: 'Wyczyść',
+                            tone: 'danger',
+                          });
+                          if (!confirmed) return;
                           const yearKey = appState.yearKey;
                           const hourKey = appState.hours[hourIdx] || DEFAULT_HOURS[hourIdx].key || `${hourIdx}`;
                           const newSched: SchedData = JSON.parse(JSON.stringify(schedData || {}));

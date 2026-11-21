@@ -3,14 +3,143 @@
  * Moduł: Anonimizacja Danych Szkolnych (Anonymization Utility)
  * Opis: Zastępowanie nazwisk nauczycieli i nazw uczniów fikcyjnymi danymi na potrzeby bezpiecznej demonstracji i testów.
  */
-import { AppState, SchedData, Teacher, SpecialStudent, SchedCell, ArchiveEntry, SnapshotEntry } from '../types';
-import { ImportPayload } from './mergeEngine';
+import {
+  AppState,
+  SchedData,
+  Teacher,
+  SchedCell,
+  ArchiveEntry,
+  SnapshotEntry,
+  SchoolStructureTemplate,
+} from '../types';
+import type { ImportPayload } from './mergeEngine';
 
 export interface AnonymizationSummary {
   teachersAnonymized: number;
   studentsAnonymized: number;
   cellsUpdated: number;
   schoolMasked: boolean;
+}
+
+/**
+ * Anonimizes a teacher array cleanly without mutating the source objects,
+ * assigning deterministic synthetic identifiers (Nauczyciel 1 / N1, ...) and returning the abbreviation map.
+ */
+export function anonymizeTeachersCollection(
+  teachers: Teacher[],
+  options?: { stripTransient?: boolean }
+): { teachers: Teacher[]; teacherAbbrMap: Map<string, string>; teachersAnonymized: number } {
+  const teacherAbbrMap = new Map<string, string>();
+  let teachersAnonymized = 0;
+
+  const anonymized: Teacher[] = (teachers || []).map((t, idx) => {
+    const newAbbr = `N${idx + 1}`;
+    const oldAbbr = String(t.abbr || '').toUpperCase().trim();
+    if (oldAbbr) {
+      teacherAbbrMap.set(oldAbbr, newAbbr);
+    }
+    if (t.id) {
+      teacherAbbrMap.set(t.id, newAbbr);
+    }
+    teachersAnonymized++;
+
+    if (options?.stripTransient) {
+      const { substitutions: _sub, inactive: _inact, inactiveComment: _inactCmt, ...rest } = t;
+      return {
+        ...rest,
+        first: '',
+        last: `Nauczyciel ${idx + 1}`,
+        abbr: newAbbr,
+      };
+    }
+
+    return {
+      ...t,
+      first: '',
+      last: `Nauczyciel ${idx + 1}`,
+      abbr: newAbbr,
+      inactiveComment: t.inactiveComment ? '[Zanonimizowano - RODO]' : undefined,
+    };
+  });
+
+  return { teachers: anonymized, teacherAbbrMap, teachersAnonymized };
+}
+
+/**
+ * Anonymizes a SchoolStructureTemplate structure (teachers, homerooms, dutySettings.excludeTeachers,
+ * and optionally school metadata + SPE students when exporting full RODO backups).
+ */
+export function anonymizeTemplateStructure(
+  structure: SchoolStructureTemplate['structure'],
+  options?: { teachersOnly?: boolean }
+): {
+  structure: SchoolStructureTemplate['structure'];
+  teacherAbbrMap: Map<string, string>;
+  teachersAnonymized: number;
+  studentsAnonymized: number;
+} {
+  const next: SchoolStructureTemplate['structure'] = JSON.parse(JSON.stringify(structure || {}));
+  let teacherAbbrMap = new Map<string, string>();
+  let teachersAnonymized = 0;
+  let studentsAnonymized = 0;
+
+  if (Array.isArray(next.teachers)) {
+    const res = anonymizeTeachersCollection(next.teachers, { stripTransient: true });
+    next.teachers = res.teachers;
+    teacherAbbrMap = res.teacherAbbrMap;
+    teachersAnonymized = res.teachersAnonymized;
+  }
+
+  if (next.homerooms && teacherAbbrMap.size > 0) {
+    Object.keys(next.homerooms).forEach((colKey) => {
+      const hr = next.homerooms?.[colKey];
+      if (!hr) return;
+      if (hr.teacherAbbr && teacherAbbrMap.has(hr.teacherAbbr.toUpperCase().trim())) {
+        hr.teacherAbbr = teacherAbbrMap.get(hr.teacherAbbr.toUpperCase().trim())!;
+      }
+      if (hr.teacherAbbr2 && teacherAbbrMap.has(hr.teacherAbbr2.toUpperCase().trim())) {
+        hr.teacherAbbr2 = teacherAbbrMap.get(hr.teacherAbbr2.toUpperCase().trim())!;
+      }
+    });
+  }
+
+  if (next.dutySettings && Array.isArray(next.dutySettings.excludeTeachers) && teacherAbbrMap.size > 0) {
+    next.dutySettings.excludeTeachers = next.dutySettings.excludeTeachers.map((abbr) => {
+      const norm = String(abbr || '').toUpperCase().trim();
+      return teacherAbbrMap.get(norm) || abbr;
+    });
+  }
+
+  if (!options?.teachersOnly) {
+    if (next.school) {
+      next.school = {
+        ...next.school,
+        ...(next.school.name !== undefined ? { name: 'Szkoła Podstawowa (Zanonimizowana - RODO)' } : {}),
+        ...(next.school.short !== undefined ? { short: 'SP-RODO' } : {}),
+        ...(next.school.phone !== undefined ? { phone: '000 000 000' } : {}),
+        ...(next.school.web !== undefined ? { web: 'https://szkola.gov.pl' } : {}),
+      };
+    }
+
+    if (Array.isArray(next.specialStudents)) {
+      next.specialStudents = next.specialStudents.map((stud, idx) => {
+        studentsAnonymized++;
+        return {
+          ...stud,
+          firstName: 'Uczeń',
+          lastName: `SPE ${idx + 1}`,
+          note: stud.note ? '[Zanonimizowano - orzeczenie RODO]' : undefined,
+        };
+      });
+    }
+  }
+
+  return {
+    structure: next,
+    teacherAbbrMap,
+    teachersAnonymized,
+    studentsAnonymized,
+  };
 }
 
 /**
@@ -22,7 +151,6 @@ export function anonymizeAppState(
 ): { state: AppState; teacherAbbrMap: Map<string, string>; summary: AnonymizationSummary } {
   // Deep clone to not mutate original state
   const next: AppState = JSON.parse(JSON.stringify(state));
-  const teacherAbbrMap = new Map<string, string>();
 
   // 1. Anonymize School metadata
   next.school = {
@@ -33,26 +161,10 @@ export function anonymizeAppState(
   };
 
   // 2. Anonymize Teachers (replace first & last names and assign clean abbreviations like N1, N2...)
-  let teachersAnonymized = 0;
-  const anonymizedTeachers: Teacher[] = (next.teachers || []).map((t, idx) => {
-    const newAbbr = `N${idx + 1}`;
-    const oldAbbr = String(t.abbr || '').toUpperCase().trim();
-    if (oldAbbr) {
-      teacherAbbrMap.set(oldAbbr, newAbbr);
-    }
-    if (t.id) {
-      teacherAbbrMap.set(t.id, newAbbr);
-    }
-    teachersAnonymized++;
-
-    return {
-      ...t,
-      first: '',
-      last: `Nauczyciel ${idx + 1}`,
-      abbr: newAbbr,
-      inactiveComment: t.inactiveComment ? '[Zanonimizowano - RODO]' : undefined,
-    };
-  });
+  const teacherRes = anonymizeTeachersCollection(next.teachers || []);
+  const teacherAbbrMap = teacherRes.teacherAbbrMap;
+  const teachersAnonymized = teacherRes.teachersAnonymized;
+  const anonymizedTeachers = teacherRes.teachers;
 
   next.teachers = anonymizedTeachers;
   if (next.planLekcji) {
@@ -169,7 +281,7 @@ export function anonymizeSchedData(
 }
 
 /**
- * Anonymizes an entire backup payload (including AppState, SchedData, Archives, Snapshots).
+ * Anonymizes an entire backup payload (including AppState, SchedData, Archives, Snapshots, StructureTemplates).
  */
 export function anonymizeBackupPayload(rawPayload: ImportPayload): { payload: ImportPayload; summary: AnonymizationSummary } {
   const payloadClone: ImportPayload = JSON.parse(JSON.stringify(rawPayload));
@@ -228,7 +340,19 @@ export function anonymizeBackupPayload(rawPayload: ImportPayload): { payload: Im
     });
   }
 
-  // 5. Mark as anonymized
+  // 5. Anonimizacja szablonów struktury szkoły, jeśli występują
+  if (Array.isArray(payloadClone.structureTemplates)) {
+    payloadClone.structureTemplates = payloadClone.structureTemplates.map((tpl: SchoolStructureTemplate) => {
+      if (!tpl || typeof tpl !== 'object') return tpl;
+      const tplRes = anonymizeTemplateStructure(tpl.structure || {});
+      return {
+        ...tpl,
+        structure: tplRes.structure,
+      };
+    });
+  }
+
+  // 6. Mark as anonymized
   payloadClone._anonymized = {
     timestamp: new Date().toISOString(),
     standard: 'RODO / GDPR Art. 32',

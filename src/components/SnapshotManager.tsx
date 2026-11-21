@@ -12,6 +12,7 @@ import {
 import { downloadFile, formatBytes } from '../utils';
 import { removeStorageItem, getStorageItem, STORAGE_KEYS } from '../services/dbStorage';
 import { Z_INDEX_CLASSES } from '../styles/zIndex';
+import { requestAlert, requestConfirm } from '../services/confirmDialog';
 import { 
   MAX_SNAPSHOTS_LIMIT, 
   SNAPSHOTS_SIZE_WARNING_BYTES, 
@@ -110,7 +111,13 @@ export default function SnapshotManager(props: SnapshotManagerProps) {
                 <button
                   type="button"
                   onClick={async () => {
-                    if (confirm("Czy na pewno chcesz bezpowrotnie usunąć i wyczyścić pamięć podręczną punktów przywracania?\nTa czynność nie usunie aktywnego planu, skasuje jedynie wcześniejsze migawki.")) {
+                    const confirmed = await requestConfirm({
+                      title: 'Czyszczenie punktów przywracania',
+                      message: 'Czy na pewno chcesz bezpowrotnie usunąć i wyczyścić pamięć podręczną punktów przywracania?\nTa czynność nie usunie aktywnego planu, skasuje jedynie wcześniejsze migawki.',
+                      confirmLabel: 'Wyczyść migawki',
+                      tone: 'danger',
+                    });
+                    if (confirmed) {
                       try {
                         await removeStorageItem(STORAGE_KEYS.SNAPSHOTS);
                         props.onChangeSnapshots([]);
@@ -118,7 +125,11 @@ export default function SnapshotManager(props: SnapshotManagerProps) {
                         props.onClose();
                         window.location.reload();
                       } catch (e) {
-                        alert("Błąd podczas czyszczenia.");
+                        await requestAlert({
+                          title: 'Błąd czyszczenia',
+                          message: 'Błąd podczas czyszczenia.',
+                          tone: 'danger',
+                        });
                       }
                     }
                   }}

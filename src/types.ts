@@ -535,6 +535,33 @@ export interface AppErrorLog {
   url: string;
 }
 
+export interface SchoolStructureTemplateContents {
+  schoolInfo: boolean;
+  timeslots: boolean;
+  pensumConfig: boolean;
+  infrastructure: boolean;
+  subjects: boolean;
+  teachers: boolean;
+  supportStaff: boolean;
+  classes: boolean;
+  schoolGroups: boolean;
+  specialStudents: boolean;
+  homerooms: boolean;
+  assignments: boolean;
+  dutySpots: boolean;
+  dutyBreaksSettings?: boolean;
+  generatorSettings: boolean;
+}
+
+export interface SchoolStructureTemplateStats {
+  classesCount: number;
+  teachersCount: number;
+  roomsCount: number;
+  subjectsCount: number;
+  buildingsCount: number;
+  dutySpotsCount: number;
+}
+
 export interface SchoolStructureTemplate {
   id: string;
   name: string;
@@ -543,34 +570,30 @@ export interface SchoolStructureTemplate {
   sourceYear?: string;
   isBuiltIn?: boolean;
   schoolType?: 'sp' | 'lo' | 'tech' | 'bs' | 'zsp' | 'custom';
+  schemaVersion?: 1 | 2;
+  contents?: SchoolStructureTemplateContents;
   tags?: string[];
-  stats: {
-    classesCount: number;
-    teachersCount: number;
-    roomsCount: number;
-    subjectsCount: number;
-    buildingsCount: number;
-    dutySpotsCount: number;
-  };
+  customTags?: string[];
+  stats?: SchoolStructureTemplateStats;
   structure: {
-    school: School;
-    timeslots: Hour[];
-    hours: string[];
-    buildings: Building[];
-    floors: Floor[];
-    subjects: Subject[];
-    teachers: Teacher[];
+    school?: Partial<School> & { name?: string; short?: string };
+    timeslots?: Hour[];
+    hours?: string[];
+    buildings?: Building[];
+    floors?: Floor[];
+    subjects?: Subject[];
+    teachers?: Teacher[];
     supportStaff?: SupportStaff[];
-    classes: Class[];
-    schoolGroups: SchoolGroup[];
-    rooms: ClassRoom[];
+    classes?: Class[];
+    schoolGroups?: SchoolGroup[];
+    rooms?: ClassRoom[];
     homerooms?: HomeroomState;
     assignments?: Assignment[];
     specialStudents?: SpecialStudent[];
     specialAssignments?: SpecialAssignment[];
     dutySpots?: MiejsceDyzuru[];
     dutyBreaks?: Przerwa[];
-    dutySettings?: any;
+    dutySettings?: PlanDyzuryState['settings'];
     generatorSettings?: GeneratorSettings;
   };
 }

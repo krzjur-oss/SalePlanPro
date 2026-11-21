@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { AppState, SchedData, PlanVariant, PlanVariantTag } from '../types';
 import { uid } from '../utils';
 import { dualScreenService } from '../services/dualScreenService';
+import { requestAlert } from '../services/confirmDialog';
 import { 
   Sparkles, Layers, Plus, Check, Calendar, Tag, Info, CheckCircle2, 
   Copy, RefreshCw, Eye, ArrowRight, ShieldCheck 
@@ -66,9 +67,13 @@ export default function DualScreen2Kreator({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const handleCreateVariant = (activateImmediately: boolean = false) => {
+  const handleCreateVariant = async (activateImmediately: boolean = false) => {
     if (!newVarName.trim()) {
-      alert('Podaj nazwę dla nowego wariantu planu lekcji');
+      await requestAlert({
+        title: 'Brak nazwy wariantu',
+        message: 'Podaj nazwę dla nowego wariantu planu lekcji.',
+        tone: 'warning',
+      });
       return;
     }
 
@@ -143,7 +148,11 @@ export default function DualScreen2Kreator({
       setTimeout(() => setSuccessMsg(null), 5000);
     } catch (err) {
       console.error('Błąd podczas tworzenia wariantu:', err);
-      alert('Wystąpił błąd podczas tworzenia wariantu.');
+      await requestAlert({
+        title: 'Błąd tworzenia wariantu',
+        message: 'Wystąpił błąd podczas tworzenia wariantu.',
+        tone: 'danger',
+      });
     } finally {
       setIsSubmitting(false);
     }

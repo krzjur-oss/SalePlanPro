@@ -16,6 +16,7 @@ import PlachtaDyrektorska from './PlachtaDyrektorska';
 import KioskMode from './KioskMode';
 import { escapeHtml } from '../utils/sanitizer';
 import { generateDutiesHtml } from '../utils/dutiesPrintHtml';
+import { requestAlert } from '../services/confirmDialog';
 export { generateDutiesHtml };
 
 export interface ClassPrintItem {
@@ -407,10 +408,14 @@ export default function Wydruki({ appState, schedData, onNavigateToTab }: Wydruk
 
   const RRULE_DAYS = ['MO', 'TU', 'WE', 'TH', 'FR'];
 
-  const handleExportTeacherIcs = (teacher: Teacher) => {
+  const handleExportTeacherIcs = async (teacher: Teacher) => {
     const lessons = getTeacherLessonsList(teacher);
     if (lessons.length === 0) {
-      alert(`Nauczyciel ${teacher.last} ${teacher.first} nie ma przypisanych żadnych lekcji w wybranym planie.`);
+      await requestAlert({
+        title: 'Brak lekcji do eksportu',
+        message: `Nauczyciel ${teacher.last} ${teacher.first} nie ma przypisanych żadnych lekcji w wybranym planie.`,
+        tone: 'info',
+      });
       return;
     }
 
@@ -476,7 +481,7 @@ export default function Wydruki({ appState, schedData, onNavigateToTab }: Wydruk
     URL.revokeObjectURL(url);
   };
 
-  const handleExportAllTeachersIcs = () => {
+  const handleExportAllTeachersIcs = async () => {
     let ics = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -532,7 +537,11 @@ export default function Wydruki({ appState, schedData, onNavigateToTab }: Wydruk
     });
 
     if (totalLessonsCount === 0) {
-      alert(`Brak przypisanych lekcji w całym planie lekcji.`);
+      await requestAlert({
+        title: 'Brak lekcji do eksportu',
+        message: 'Brak przypisanych lekcji w całym planie lekcji.',
+        tone: 'info',
+      });
       return;
     }
 

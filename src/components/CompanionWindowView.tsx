@@ -15,6 +15,7 @@ import {
   STORAGE_KEYS, getStorageItemSync, setStorageItem 
 } from '../services/dbStorage';
 import { persistAppStateAndSchedWithConflictCheck } from '../services/persistence';
+import { requestAlert } from '../services/confirmDialog';
 import { 
   isSportsFacility 
 } from '../utils/roomUtils';
@@ -505,9 +506,13 @@ export default function CompanionWindowView({
   }, [pl.lessons, schedData, assignmentsMap, classesMap, subjectsMap, teachersMap, allRooms, appState?.yearLabel]);
 
   // Obsługa przypisania sali do aktywnego slotu w Oknie 1
-  const handleAssignRoomToActiveSlot = (room: ClassRoom) => {
+  const handleAssignRoomToActiveSlot = async (room: ClassRoom) => {
     if (!highlightedSlot || highlightedSlot.dayIdx === undefined || highlightedSlot.hourIdx === undefined) {
-      alert('W Oknie 1 najpierw wskaż lub wybierz slot lekcyjny w planie klasy.');
+      await requestAlert({
+        title: 'Brak aktywnego slotu',
+        message: 'W Oknie 1 najpierw wskaż lub wybierz slot lekcyjny w planie klasy.',
+        tone: 'info',
+      });
       return;
     }
 

@@ -24,9 +24,11 @@ import {
   isSessionUnlocked
 } from './lib/crypto';
 import { resetStoragePersistFlag } from './services/persistence';
+import { resetConfirmDialogQueue } from './services/confirmDialog';
 
 describe('App Smoke & Security State Tests', () => {
   beforeEach(async () => {
+    resetConfirmDialogQueue();
     resetStoragePersistFlag();
     localStorage.clear();
     sessionStorage.clear();
@@ -272,15 +274,13 @@ describe('App Smoke & Security State Tests', () => {
       JSON.stringify({ data: backupData, timestamp: new Date().toISOString() })
     );
 
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
-
     render(<App />);
 
-    await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Wykryto kopię zapasową danych z nieukończonej próby szyfrowania')
-      );
-    });
+    const dialog = await screen.findByTestId('app-confirm-dialog');
+    expect(dialog.textContent).toContain('Wykryto kopię zapasową danych z nieukończonej próby szyfrowania');
+
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Przywróć dane' });
+    fireEvent.click(confirmBtn);
 
     // Wait for storage ready after restoration
     await waitFor(() => {

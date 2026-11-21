@@ -7,7 +7,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
   AppState, Class, Teacher, SupportStaff, Subject, ClassRoom, SchoolGroup, Assignment, Building, MiejsceDyzuru, Floor, Hour, Przerwa, ArchiveEntry, PlanDyzuryState,
-  SpecialStudent, SpecialAssignment, TeacherWorkloadPosition, StandardPositionType
+  SpecialStudent, SpecialAssignment, TeacherWorkloadPosition, StandardPositionType, SchedData
 } from '../types';
 import { 
   STANDARD_POSITIONS_META, 
@@ -22,6 +22,12 @@ import {
   Edit3, RefreshCw, X, Calendar, FileSpreadsheet, Upload, Search, AlertCircle
 } from 'lucide-react';
 import { uid, genAbbr, ensureUniqueAbbr, subjectAbbr } from '../utils';
+import {
+  inferDefaultMaxGrade,
+  promoteClasses,
+} from '../utils/classPromotion';
+import { buildNewSchoolYearAppState } from '../utils/structureTemplate';
+import { requestConfirm } from '../services/confirmDialog';
 import { Z_INDEX_CLASSES } from '../styles/zIndex';
 import SioImport from './SioImport';
 import StructureTemplatesModal from './StructureTemplatesModal';
@@ -52,6 +58,8 @@ interface KreatorSzkolyProps {
   onNavigateToTab: (tab: 'plan_klas' | 'plan_sal' | 'dyzury') => void;
   archive?: ArchiveEntry[];
   onChangeArchive?: (newArchive: ArchiveEntry[]) => void;
+  schedData?: SchedData;
+  onChangeSchedData?: (newSchedData: SchedData) => void;
 }
 
 export default function KreatorSzkoly({ 
@@ -59,20 +67,27 @@ export default function KreatorSzkoly({
   onChangeAppState, 
   onNavigateToTab,
   archive = [],
-  onChangeArchive
+  onChangeArchive,
+  schedData,
+  onChangeSchedData
 }: KreatorSzkolyProps) {
   const [activeStep, setActiveStep] = useState<number>(1);
   const [showSioImport, setShowSioImport] = useState<boolean>(false);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState<boolean>(false);
 
-  // Success Notification
-  const [noti, setNoti] = useState<{ text: string; type: 'info' | 'success' } | null>(null);
-  const showNoti = (text: string, type: 'info' | 'success' = 'success') => {
+  // Notification banner
+  const [noti, setNoti] = useState<{ text: string; type: 'info' | 'success' | 'error' } | null>(null);
+  const showNoti = (text: string, type: 'info' | 'success' | 'error' = 'success') => {
     setNoti({ text, type });
     setTimeout(() => setNoti(null), 3500);
   };
 
-  const handleApplyStructureTemplate = (newAppState: AppState, targetYearLabel: string, templateName: string) => {
+  const commitNewSchoolYearState = (
+    newAppState: AppState,
+    targetYearLabel: string,
+    notificationMessage: string,
+    nextSchedData?: SchedData
+  ) => {
     if (onChangeArchive && archive) {
       const existingArchiveIdx = archive.findIndex(a => a.yearKey === appState.yearKey);
       const archiveEntry: ArchiveEntry = {
@@ -91,29 +106,44 @@ export default function KreatorSzkoly({
       onChangeArchive(updatedArchive);
     }
 
+    if (nextSchedData && onChangeSchedData) {
+      onChangeSchedData(nextSchedData);
+    }
     onChangeAppState(newAppState);
     setSchoolYear(targetYearLabel);
     setSchoolName(newAppState.school.name || '');
     setSchoolShort(newAppState.school.short || '');
     setSchoolPhone(newAppState.school.phone || '');
     setSchoolWeb(newAppState.school.web || '');
-    showNoti(`Zastosowano szablon „${templateName}” dla roku ${targetYearLabel}!`, 'success');
+    setSchoolBasePensum(newAppState.school.basePensumConfig || {});
+    setSchoolOvertimeDefaultHandling(newAppState.school.overtimeDefaultHandling || 'overtime');
+    setHoursList(newAppState.planLekcji.hours || newAppState.timeslots || []);
+    showNoti(notificationMessage, 'success');
   };
 
-  // Custom Confirm Dialog
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    message: string;
-    onConfirm: () => void;
-  } | null>(null);
+  const handleApplyStructureTemplate = (
+    newAppState: AppState,
+    targetYearLabel: string,
+    templateName: string,
+    nextSchedData?: SchedData
+  ) => {
+    commitNewSchoolYearState(
+      newAppState,
+      targetYearLabel,
+      `Zastosowano szablon „${templateName}” dla roku ${targetYearLabel}!`,
+      nextSchedData
+    );
+  };
 
   const triggerConfirm = (title: string, message: string, onConfirm: () => void) => {
-    setConfirmDialog({
+    void requestConfirm({
       title,
       message,
-      onConfirm: () => {
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }).then((confirmed) => {
+      if (confirmed) {
         onConfirm();
-        setConfirmDialog(null);
       }
     });
   };
@@ -153,212 +183,100 @@ export default function KreatorSzkoly({
     classes: true,
     promoteClasses: true,
     assignments: true,
+    copyFirstGradeAssignments: true,
     dutySpots: true
   });
+
+  const [copyMaxGrade, setCopyMaxGrade] = useState<number>(() =>
+    inferDefaultMaxGrade(appState.classes)
+  );
+
+  useEffect(() => {
+    setCopyMaxGrade(inferDefaultMaxGrade(appState.classes));
+  }, [appState.classes]);
+
+  const copyPromotionPreview = useMemo(() => {
+    if (!copyData.classes || !copyData.promoteClasses) return null;
+    return promoteClasses(appState.classes, {
+      maxGrade: copyMaxGrade,
+      mode: 'promote',
+    });
+  }, [appState.classes, copyData.classes, copyData.promoteClasses, copyMaxGrade]);
 
   const dynamicSchoolYearsList = useMemo(() => {
     return getDynamicSchoolYears([schoolYear, appState.yearLabel]);
   }, [schoolYear, appState.yearLabel]);
 
-  const handleCopySchoolYear = () => {
-    if (!targetYear.trim()) {
-      showNoti('Wpisz prawidłowy rok szkolny (np. 2027/2028)', 'info');
+  const handleCopySchoolYear = async () => {
+    const result = buildNewSchoolYearAppState(appState, {
+      targetYear,
+      maxGrade: copyMaxGrade,
+      copyData,
+      archive,
+      currentSchedData: schedData,
+    });
+
+    const { newAppState, nextSchedData, report } = result;
+    if (!report.yearValidation.isValid) {
+      showNoti(report.yearValidation.error || 'Wpisz prawidłowy rok szkolny (np. 2027/2028)', 'error');
       return;
     }
 
-    const newYearKey = 'y_' + targetYear.trim().replace(/[\/\s-]/g, '_');
-
-    // 1. Zapisz obecny rok w archiwum bazy
-    const currentArchiveEntry: ArchiveEntry = {
-      yearKey: appState.yearKey,
-      label: appState.yearLabel,
-      savedAt: new Date().toISOString(),
-      config: appState
-    };
-
-    let updatedArchive = [...archive];
-    const existingIdx = updatedArchive.findIndex(a => a.yearKey === appState.yearKey);
-    if (existingIdx !== -1) {
-      updatedArchive[existingIdx] = currentArchiveEntry;
-    } else {
-      updatedArchive.push(currentArchiveEntry);
-    }
-
-    if (onChangeArchive) {
-      onChangeArchive(updatedArchive);
-    }
-
-    // 2. Buduj nową strukturę AppState
-    const newSchool = copyData.schoolInfo 
-      ? { ...appState.school }
-      : { name: appState.school.name, short: appState.school.short };
-
-    const newHours = copyData.schoolInfo ? [...appState.hours] : ['1', '2', '3', '4', '5'];
-    const newTimeslots = copyData.schoolInfo ? [...appState.timeslots] : [
-      { num: 1, start: '08:00', end: '08:45' },
-      { num: 2, start: '08:55', end: '09:40' },
-      { num: 3, start: '09:50', end: '10:35' },
-      { num: 4, start: '10:55', end: '11:40' },
-      { num: 5, start: '11:50', end: '12:35' }
-    ];
-
-    const newBuildings = copyData.infrastructure ? JSON.parse(JSON.stringify(appState.buildings)) : [];
-    const newFloors = copyData.infrastructure ? JSON.parse(JSON.stringify(appState.floors)) : [];
-    const newSubjects = copyData.subjects ? JSON.parse(JSON.stringify(appState.subjects)) : [];
-    const newTeachers = copyData.teachers ? JSON.parse(JSON.stringify(appState.teachers)) : [];
-
-    let newClasses: Class[] = [];
-    if (copyData.classes) {
-      const sourceClasses: Class[] = JSON.parse(JSON.stringify(appState.classes));
-      if (copyData.promoteClasses) {
-        // Promowanie klas
-        sourceClasses.forEach(cl => {
-          const match = cl.name.match(/^(\d+)(.*)$/) || cl.name.match(/^(Klasa\s+)(\d+)(.*)$/i);
-          if (match) {
-            let prefix = "";
-            let numStr = "";
-            let suffix = "";
-            if (match.length === 3) {
-              numStr = match[1];
-              suffix = match[2];
-            } else if (match.length === 4) {
-              prefix = match[1];
-              numStr = match[2];
-              suffix = match[3];
-            }
-            const currentLevel = parseInt(numStr);
-            const nextLevel = currentLevel + 1;
-
-            let maxGradeInApp = 8;
-            appState.classes.forEach(c => {
-              const m = c.name.match(/^(\d+)/);
-              if (m) {
-                const lvl = parseInt(m[1]);
-                if (lvl > maxGradeInApp) maxGradeInApp = lvl;
-              }
-            });
-
-            if (nextLevel <= maxGradeInApp) {
-              newClasses.push({
-                ...cl,
-                name: `${prefix}${nextLevel}${suffix}`
-              });
-            }
-          } else {
-            newClasses.push(cl);
-          }
-        });
-
-        // Dodawanie nowych klas pierwszych (odpowiedniki starych pierwszych)
-        sourceClasses.forEach(cl => {
-          const match = cl.name.match(/^1(.*)$/);
-          if (match) {
-            const suffix = match[1];
-            const exists = newClasses.some(nc => nc.name === `1${suffix}`);
-            if (!exists) {
-              const newbornId = `cl_new_${uid()}`;
-              newClasses.push({
-                id: newbornId,
-                name: `1${suffix}`,
-                color: cl.color,
-                groupIds: [],
-                group: cl.group,
-                year: cl.year,
-                students: cl.students,
-                abbr: `1${suffix}`,
-                baseClass: cl.baseClass
-              });
-            }
-          }
-        });
-      } else {
-        newClasses = sourceClasses;
+    if (report.yearValidation.hasCollision) {
+      const collisionDetails: string[] = [];
+      if (report.yearValidation.collisionSources.includes('archive')) {
+        collisionDetails.push('archiwum lat szkolnych');
       }
-    }
-
-    const newSchoolGroups = copyData.classes ? JSON.parse(JSON.stringify(appState.planLekcji.schoolGroups)) : [];
-
-    let newAssignments: Assignment[] = [];
-    if (copyData.assignments) {
-      const sourceAssignments: Assignment[] = JSON.parse(JSON.stringify(appState.planLekcji.assignments));
-      const activeClassIds = new Set(newClasses.map(c => c.id));
-      const activeTeacherIds = new Set(newTeachers.map((t: Teacher) => t.id));
-      const activeSubjectIds = new Set(newSubjects.map((s: Subject) => s.id));
-
-      newAssignments = sourceAssignments.filter(asg => {
-        return activeClassIds.has(asg.classId) && 
-               (asg.teacherId === null || activeTeacherIds.has(asg.teacherId)) && 
-               activeSubjectIds.has(asg.subjectId);
+      if (report.yearValidation.collisionSources.includes('schedData')) {
+        collisionDetails.push('harmonogramie sal (Plan Sal)');
+      }
+      const proceedCollision = await requestConfirm({
+        title: `Kolizja roku ${report.yearValidation.normalizedYear}`,
+        message: `Dane dla roku ${report.yearValidation.normalizedYear} istnieją już w: ${collisionDetails.join(' oraz ')}. Czy chcesz utworzyć nowy rok i nadpisać istniejące dane?`,
+        confirmLabel: 'Nadpisz i utwórz rok',
+        tone: 'warning',
       });
+      if (!proceedCollision) return;
     }
 
-    const newHomerooms = copyData.classes ? JSON.parse(JSON.stringify(appState.homerooms)) : {};
-
-    let newDyzury: PlanDyzuryState;
-    if (copyData.dutySpots) {
-      newDyzury = {
-        miejsca: JSON.parse(JSON.stringify(appState.dyzury.miejsca)),
-        przerwy: JSON.parse(JSON.stringify(appState.dyzury.przerwy)),
-        settings: JSON.parse(JSON.stringify(appState.dyzury.settings)),
-        harmonogram: {}
-      };
-    } else {
-      newDyzury = {
-        miejsca: [],
-        przerwy: [],
-        settings: { autoBalance: true, maxPerTeacher: 5, excludeTeachers: [] },
-        harmonogram: {}
-      };
+    if (report.removedCounts.total > 0 || report.dependencyWarnings.length > 0) {
+      const warningLines = [
+        ...report.dependencyWarnings,
+        ...report.removedReasons.map(r => `• ${r.reason}: ${r.count}`),
+      ];
+      const proceedCleanup = await requestConfirm({
+        title: 'Normalizacja zależności nowego roku',
+        message: `Podczas przygotowania roku ${report.yearValidation.normalizedYear} oczyszczono lub skorygowano ${report.removedCounts.total} niespójnych referencji:\n${warningLines.join('\n')}\n\nCzy kontynuować utworzenie nowego roku?`,
+        confirmLabel: 'Kontynuuj',
+        tone: 'warning',
+      });
+      if (!proceedCleanup) return;
     }
 
-    const finalAppState: AppState = {
-      yearKey: newYearKey,
-      yearLabel: targetYear.trim(),
-      hours: newHours,
-      timeslots: newTimeslots,
-      school: newSchool,
-      buildings: newBuildings,
-      floors: newFloors,
-      classes: newClasses,
-      teachers: newTeachers,
-      supportStaff: appState.supportStaff ? JSON.parse(JSON.stringify(appState.supportStaff)) : [],
-      subjects: newSubjects,
-      homerooms: newHomerooms,
-      planLekcji: {
-        meta: {
-          schoolName: newSchool.name,
-          year: targetYear.trim(),
-          modifiedAt: new Date().toISOString()
-        },
-        hours: newTimeslots,
-        classes: newClasses,
-        teachers: newTeachers,
-        rooms: copyData.infrastructure ? JSON.parse(JSON.stringify(appState.planLekcji.rooms)) : [],
-        subjects: newSubjects,
-        schoolGroups: newSchoolGroups,
-        assignments: newAssignments,
-        lessons: {},
-        specialStudents: copyData.classes ? JSON.parse(JSON.stringify(appState.planLekcji.specialStudents || [])) : [],
-        specialAssignments: [],
-        specialLessons: {},
-        specialAbsences: {}
-      },
-      dyzury: newDyzury
-    };
+    const skippedList = report.promotionSummary?.skippedClasses || [];
+    const skippedNote =
+      copyData.classes && copyData.promoteClasses && skippedList.length > 0
+        ? ` (Pominięte przy awansie: ${skippedList.join(', ')})`
+        : '';
 
-    onChangeAppState(finalAppState);
-    setSchoolName(newSchool.name || '');
-    setSchoolShort(newSchool.short || '');
-    setSchoolYear(targetYear.trim());
-    setHoursList(newTimeslots);
+    commitNewSchoolYearState(
+      newAppState,
+      report.yearValidation.normalizedYear,
+      `Skopiowano ustawienia szkoły i rozpoczęto nowy rok szkolny: ${report.yearValidation.normalizedYear}${skippedNote}`,
+      nextSchedData
+    );
 
     setActiveStep(1);
     setShowCopyPanel(false);
-    showNoti(`Skopiowano ustawienia szkoły i rozpoczęto nowy rok szkolny: ${targetYear.trim()}`, 'success');
   };
 
-  const handleLoadArchiveYear = (arch: ArchiveEntry) => {
-    if (!confirm(`Czy na pewno chcesz wczytać dane dla roku szkolnego ${arch.label}? Niezapisane zmiany w obecnym roku zostaną nadpisane.`)) return;
+  const handleLoadArchiveYear = async (arch: ArchiveEntry) => {
+    if (!(await requestConfirm({
+      title: `Przywróć rok ${arch.label}`,
+      message: `Czy na pewno chcesz wczytać dane dla roku szkolnego ${arch.label}? Niezapisane zmiany w obecnym roku zostaną nadpisane.`,
+      confirmLabel: 'Wczytaj rok',
+      tone: 'warning',
+    }))) return;
 
     const currentArchiveEntry: ArchiveEntry = {
       yearKey: appState.yearKey,
@@ -391,8 +309,13 @@ export default function KreatorSzkoly({
     showNoti(`Załadowano rok szkolny: ${arch.label}`, 'success');
   };
 
-  const handleDeleteArchiveYear = (yearKeyToDelete: string) => {
-    if (!confirm(`Czy na pewno chcesz usunąć rok szkolny z archiwum? Dane zostaną bezpowrotnie skasowane.`)) return;
+  const handleDeleteArchiveYear = async (yearKeyToDelete: string) => {
+    if (!(await requestConfirm({
+      title: 'Usuń z archiwum',
+      message: 'Czy na pewno chcesz usunąć rok szkolny z archiwum? Dane zostaną bezpowrotnie skasowane.',
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) return;
     const updatedArchive = archive.filter(a => a.yearKey !== yearKeyToDelete);
     if (onChangeArchive) {
       onChangeArchive(updatedArchive);
@@ -2750,10 +2673,23 @@ export default function KreatorSzkoly({
       {/* STEPS CONTENT VIEW */}
       <main className="flex-1 flex flex-col overflow-hidden min-w-0">
         
-        {/* Floating Success Notifications */}
+        {/* Floating Notifications */}
         {noti && (
-          <div className="absolute top-4 right-4 bg-slate-900 border-l-4 border-emerald-500 px-4 py-3 rounded-lg text-white text-xs font-bold shadow-2xl z-[60] flex items-center gap-2">
-            <CheckCircle size={14} className="text-emerald-500 shrink-0" />
+          <div
+            role={noti.type === 'error' ? 'alert' : 'status'}
+            className={`absolute top-4 right-4 bg-slate-900 border-l-4 ${
+              noti.type === 'error'
+                ? 'border-red-500'
+                : noti.type === 'info'
+                  ? 'border-blue-500'
+                  : 'border-emerald-500'
+            } px-4 py-3 rounded-lg text-white text-xs font-bold shadow-2xl z-[60] flex items-center gap-2`}
+          >
+            {noti.type === 'error' ? (
+              <AlertCircle size={14} className="text-red-500 shrink-0" />
+            ) : (
+              <CheckCircle size={14} className={`${noti.type === 'info' ? 'text-blue-400' : 'text-emerald-500'} shrink-0`} />
+            )}
             <span>{noti.text}</span>
           </div>
         )}
@@ -2996,15 +2932,59 @@ export default function KreatorSzkoly({
                           </label>
 
                           {copyData.classes && (
-                            <label className="flex items-center gap-2 cursor-pointer ml-5 text-blue-700 font-medium select-none col-span-2">
-                              <input 
-                                type="checkbox" 
-                                checked={copyData.promoteClasses} 
-                                onChange={(e) => setCopyData(prev => ({ ...prev, promoteClasses: e.target.checked }))}
-                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                              />
-                              <span>Promuj klasy o 1 rok wyżej (np. 1A → 2A, 2B → 3B)</span>
-                            </label>
+                            <div className="col-span-2 ml-5 space-y-2">
+                              <label className="flex items-center gap-2 cursor-pointer text-blue-700 font-medium select-none">
+                                <input 
+                                  type="checkbox" 
+                                  checked={copyData.promoteClasses} 
+                                  onChange={(e) => setCopyData(prev => ({ ...prev, promoteClasses: e.target.checked }))}
+                                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                                />
+                                <span>Promuj klasy o 1 rok wyżej (np. 1A → 2A, 2B → 3B)</span>
+                              </label>
+
+                              {copyData.promoteClasses && (
+                                <div className="bg-white border border-blue-100 rounded-lg p-2.5 space-y-2">
+                                  <div className="flex flex-wrap items-center gap-3">
+                                    <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600">
+                                      <span>Najwyższa klasa w szkole:</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={12}
+                                        value={copyMaxGrade}
+                                        onChange={(e) => {
+                                          const val = parseInt(e.target.value, 10);
+                                          if (Number.isFinite(val) && val >= 1 && val <= 12) {
+                                            setCopyMaxGrade(val);
+                                          }
+                                        }}
+                                        className="w-16 px-2 py-1 border border-slate-200 rounded-md text-xs font-bold text-slate-900 bg-slate-50"
+                                      />
+                                    </label>
+                                  </div>
+
+                                  {copyPromotionPreview && (
+                                    <div className="text-[11px] text-slate-600 space-y-1">
+                                      <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                                        <span>Awansują: <strong>{copyPromotionPreview.promoted.length}</strong></span>
+                                        <span>Nowe klasy 1: <strong>{copyPromotionPreview.newFirstGrades.length}</strong></span>
+                                        {copyPromotionPreview.dropped.length > 0 && (
+                                          <span className="text-rose-700">
+                                            Odpadają ({copyPromotionPreview.dropped.length}): <strong>{copyPromotionPreview.dropped.map(c => c.name).join(', ')}</strong>
+                                          </span>
+                                        )}
+                                      </div>
+                                      {copyPromotionPreview.skipped.length > 0 && (
+                                        <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 font-semibold">
+                                          Pominięte (nierozpoznany rocznik – pozostają bez zmian): {copyPromotionPreview.skipped.map(c => c.name).join(', ')}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           )}
 
                           <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -3025,6 +3005,18 @@ export default function KreatorSzkoly({
                             />
                             <span>Tereny dyżurów i dzwonki</span>
                           </label>
+
+                          {copyData.assignments && copyData.classes && copyData.promoteClasses && (
+                            <label className="flex items-center gap-2 cursor-pointer ml-5 text-slate-700 font-medium select-none col-span-2">
+                              <input
+                                type="checkbox"
+                                checked={copyData.copyFirstGradeAssignments}
+                                onChange={(e) => setCopyData(prev => ({ ...prev, copyFirstGradeAssignments: e.target.checked }))}
+                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                              />
+                              <span>Kopiuj przydziały z poprzedniego rocznika (dla nowych klas 1 jako ramowe)</span>
+                            </label>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -8105,39 +8097,6 @@ export default function KreatorSzkoly({
         );
       })()}
 
-      {/* Custom Confirmation Dialog Modal */}
-      {confirmDialog && (
-        <div className={`fixed inset-0 ${Z_INDEX_CLASSES.MODAL} bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4`}>
-          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-sm w-full overflow-hidden p-5 space-y-4">
-            <div className="flex items-start gap-3.5">
-              <div className="w-9 h-9 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
-                <span className="text-lg">⚠️</span>
-              </div>
-              <div className="space-y-1 flex-1">
-                <h3 className="text-sm font-black text-slate-900 leading-none">{confirmDialog.title}</h3>
-                <p className="text-[11px] text-slate-500 leading-relaxed font-semibold">{confirmDialog.message}</p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setConfirmDialog(null)}
-                className="px-3 py-1.5 border border-slate-300 text-slate-600 font-bold text-[10px] rounded-lg hover:bg-slate-50 transition cursor-pointer"
-              >
-                Anuluj
-              </button>
-              <button
-                type="button"
-                onClick={confirmDialog.onConfirm}
-                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-[10px] rounded-lg shadow-xs transition cursor-pointer"
-              >
-                Tak, usuń
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Structure Templates Modal */}
       {isTemplateModalOpen && (
         <StructureTemplatesModal
@@ -8146,6 +8105,8 @@ export default function KreatorSzkoly({
           currentAppState={appState}
           onApplyTemplate={handleApplyStructureTemplate}
           onShowNotification={showNoti}
+          archive={archive}
+          schedData={schedData}
         />
       )}
 

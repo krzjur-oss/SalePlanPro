@@ -383,6 +383,7 @@ export const ImportPayloadSchema = z.object({
   archive: z.array(ArchiveEntrySchema).optional(),
   snapshots: z.array(SnapshotEntrySchema).optional(),
   historyLogs: z.array(AppEventLogSchema).optional(),
+  structureTemplates: z.array(z.record(z.string(), z.unknown())).optional(),
 }).passthrough();
 
 export interface ValidationResult {

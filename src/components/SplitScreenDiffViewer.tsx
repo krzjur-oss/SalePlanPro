@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { requestConfirm } from '../services/confirmDialog';
 import { 
   ArrowLeftRight, 
   ArrowLeft, 
@@ -240,9 +241,15 @@ export default function SplitScreenDiffViewer({
   };
 
   // Zastosuj wariant B jako bieżący aktywny plan
-  const handleApplyVariant = () => {
+  const handleApplyVariant = async () => {
     if (!variantB) return;
-    if (window.confirm(`Czy na pewno chcesz zastosować Wariant "${variantB.name}" (${TAG_CONFIG[variantB.tag]?.label || variantB.tag}) jako główny aktywny plan lekcji szkoły? Dotychczasowy plan zostanie zaktualizowany.`)) {
+    const confirmed = await requestConfirm({
+      title: 'Zastosowanie wariantu planu',
+      message: `Czy na pewno chcesz zastosować Wariant "${variantB.name}" (${TAG_CONFIG[variantB.tag]?.label || variantB.tag}) jako główny aktywny plan lekcji szkoły? Dotychczasowy plan zostanie zaktualizowany.`,
+      confirmLabel: 'Zastosuj wariant',
+      tone: 'warning',
+    });
+    if (confirmed) {
       if (onApplyVariantToActive) {
         onApplyVariantToActive(variantB);
         setActionSuccessMsg(`Wariant "${variantB.name}" został pomyślnie ustawiony jako aktywny plan szkoły!`);

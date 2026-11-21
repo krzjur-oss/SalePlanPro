@@ -1,4 +1,4 @@
-# SalePlan Pro v3.16.0 🗓️🏫 (SchedData Engine)
+# SalePlan Pro v3.17.0 🗓️🏫 (SchedData Engine)
 
 Profesjonalny, bezpieczny i w pełni autonomiczny system do kompleksowego planowania lekcji, optymalnego przydziału sal lekcyjnych oraz układania i walidacji harmonogramów dyżurów nauczycielskich. Zaprojektowany z myślą o polskich szkołach podstawowych i ponadpodstawowych.
 
@@ -20,7 +20,7 @@ Aplikacja działa w architekturze **Offline-First** jako nowoczesna aplikacja **
     *   **Ewidencja i Pule Orzeczeniowe**: Rejestracja uczniów ze SPE, przypisanie do oddziału lub toku indywidualnego oraz określenie puli godzin (Nauczanie Indywidualne – NI, Nauczyciel Wspomagający w klasie, Rewalidacja, Terapia Korekcyjno-Kompensacyjna).
     *   **Lokalizacja Nauczania Indywidualnego**: Wybór miejsca realizacji zajęć NI – w budynku szkoły (sala/gabinet) lub w domu ucznia (poza szkołą).
     *   **Dedykowany Tryb USPE i Rozdysponowanie Pul**: Przydział godzin z puli, wskazanie nauczyciela wspomagającego, przedmiotu szkolnego lub formy terapeutycznej oraz trybu realizacji (w oddziale vs gabinet 1 na 1).
-*   **Szablony Struktury Szkoły i Jawna Dyspozycyjność**: Zapisywanie i wczytywanie konfiguracji z automatyczną promocją klas o jeden poziom wyżej oraz ostrzeżeniem przy pustej siatce dostępności kadry (*„Brak zaznaczeń = dostępny zawsze”*).
+*   **Szablony Struktury Szkoły v2, Awans Klas i Jawna Dyspozycyjność**: Zapisywanie, edycja, podgląd i szyfrowany hasłem eksport szablonów (`schemaVersion: 2`) z wyborem pojedynczych elementów, wspólnym silnikiem awansu klas (`promoteClasses` obsługującym klasy 1–8, cyfry rzymskie I–VIII i profile), normalizacją referencji (`normalizeAppStateReferences`), domyślną ochroną danych osobowych uczniów SPE (RODO) oraz ostrzeżeniem przy pustej siatce dostępności kadry (*„Brak zaznaczeń = dostępny zawsze”*).
 
 ### 2. 👨‍🏫 Zaawansowane Zarządzanie Dyżurami Nauczycielskimi (`Dyzury`)
 *   **Zarządzanie Obszarami Dyżurów (Miejsca)**: Definiowanie punktów kluczowych w szkole wraz z przypisaniem do pięter i kondygnacji.
@@ -87,7 +87,7 @@ Aplikacja działa w architekturze **Offline-First** jako nowoczesna aplikacja **
 | **Walidacja** | **Zod** | Walidacja integralności struktur danych i odporność na uszkodzenia |
 | **Drag & Drop** | **@dnd-kit/core** | Ergonomiczne przeciąganie lekcji i sal |
 | **PWA** | **Service Worker** (Cache-First + Navigation Race) | Praca w trybie offline, instalacja jako aplikacja pulpitu |
-| **Testy** | **Vitest** + **@testing-library/react** + **fake-indexeddb** | Ponad 270 zautomatyzowanych testów jednostkowych i integracyjnych |
+| **Testy** | **Vitest** + **@testing-library/react** + **fake-indexeddb** | Ponad 330 zautomatyzowanych testów jednostkowych i integracyjnych |
 
 ---
 

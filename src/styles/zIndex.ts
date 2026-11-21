@@ -19,6 +19,7 @@ export const Z_INDEX = {
   DROPDOWN: 70,
   MODAL: 100,
   TERMS_MODAL: 110,
+  CONFIRM_MODAL: 150,
   PROCESSING: 200,
   RESTORING_OVERLAY: 9999,
 } as const;
@@ -29,6 +30,7 @@ export const Z_INDEX_CLASSES = {
   DROPDOWN: 'z-[70]',
   MODAL: 'z-[100]',
   TERMS_MODAL: 'z-[110]',
+  CONFIRM_MODAL: 'z-[150]',
   PROCESSING: 'z-[200]',
   RESTORING_OVERLAY: 'z-[9999]',
 } as const;

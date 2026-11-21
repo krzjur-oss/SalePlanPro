@@ -16,6 +16,7 @@ import {
   BarChart as RechartsBarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer 
 } from 'recharts';
 import { calculateTeacherWorkload, calculateSchoolWorkloadKPI, round } from '../utils/workloadUtils';
+import { requestConfirm } from '../services/confirmDialog';
 
 interface StatystykiProps {
   appState: AppState;
@@ -2676,7 +2677,12 @@ export default function Statystyki({ appState, schedData, historyLogs = [], onCl
                   <button
                     type="button"
                     onClick={async () => {
-                      if (confirm('Czy na pewno chcesz bezpowrotnie wyczyścić wszystkie logi błędów systemowych z pamięci przeglądarki?')) {
+                      if (await requestConfirm({
+                        title: 'Wyczyść logi błędów',
+                        message: 'Czy na pewno chcesz bezpowrotnie wyczyścić wszystkie logi błędów systemowych z pamięci przeglądarki?',
+                        confirmLabel: 'Wyczyść logi',
+                        tone: 'danger',
+                      })) {
                         await removeStorageItem(STORAGE_KEYS.ERROR_LOGS);
                         setErrorLogs([]);
                       }
@@ -2692,8 +2698,13 @@ export default function Statystyki({ appState, schedData, historyLogs = [], onCl
                 {historyLogs.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (confirm('Czy na pewno chcesz bezpowrotnie wyczyścić cały dziennik zdarzeń?')) {
+                    onClick={async () => {
+                      if (await requestConfirm({
+                        title: 'Wyczyść dziennik zdarzeń',
+                        message: 'Czy na pewno chcesz bezpowrotnie wyczyścić cały dziennik zdarzeń?',
+                        confirmLabel: 'Wyczyść dziennik',
+                        tone: 'danger',
+                      })) {
                         onClearHistoryLogs?.();
                       }
                     }}
@@ -2952,7 +2963,12 @@ export default function Statystyki({ appState, schedData, historyLogs = [], onCl
                 {errorLogs.length > 0 && (
                   <button
                     onClick={async () => {
-                      if (confirm('Czy na pewno chcesz bezpowrotnie wyczyścić cały dziennik błędów diagnostycznych?')) {
+                      if (await requestConfirm({
+                        title: 'Wyczyść dziennik błędów',
+                        message: 'Czy na pewno chcesz bezpowrotnie wyczyścić cały dziennik błędów diagnostycznych?',
+                        confirmLabel: 'Wyczyść błędy',
+                        tone: 'danger',
+                      })) {
                         await removeStorageItem(STORAGE_KEYS.ERROR_LOGS);
                         setErrorLogs([]);
                       }

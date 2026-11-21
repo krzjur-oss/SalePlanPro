@@ -4,435 +4,229 @@
  * Opis: Wczytywanie i zapisywanie gotowych konfiguracji typów szkół (SP, LO, Technikum) oraz awans roczników.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  AppState, SchoolStructureTemplate, Class, Teacher, Subject, ClassRoom, 
-  Building, Floor, SchoolGroup, Assignment, MiejsceDyzuru, Przerwa, HomeroomState, Hour 
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  AppState,
+  ArchiveEntry,
+  SchedData,
+  SchoolStructureTemplate,
+  SchoolStructureTemplateContents,
 } from '../types';
-import { 
-  Sparkles, Download, Upload, Trash2, CheckCircle, Copy, Eye, X, 
-  Plus, Bookmark, Landmark, Users, GraduationCap, BookOpen, Shield, 
-  Clock, ArrowRight, RefreshCw, Layers, Check, Search, FileJson
+import {
+  Sparkles, Download, Upload, Trash2, CheckCircle, X,
+  Plus, Bookmark, Landmark, Users, GraduationCap,
+  ArrowRight, Search, AlertTriangle, Copy, Edit3,
+  RefreshCw, Table2, Link2, Tag, Lock, ShieldAlert, UserX,
 } from 'lucide-react';
 import { getStorageItem, setStorageItem, STORAGE_KEYS } from '../services/dbStorage';
+import { encryptText, decryptText, isEncryptedBackup } from '../lib/crypto';
 import { Z_INDEX_CLASSES } from '../styles/zIndex';
 import { uid } from '../utils';
+import {
+  analyzeTemplateSelectionDependencies,
+  appStateToTemplateStructure,
+  buildAppStateFromTemplate,
+  BuildAppStateResult,
+  buildFullSelectedItemIds,
+  buildTemplateStructureFromSelection,
+  computeTemplateStats,
+  computeTemplateTags,
+  filterTemplateForPreviewApply,
+  generateUniqueTemplateName,
+  hasTemplatePersonalSpecialStudents,
+  inferTemplateContentsFromStructure,
+  isDuplicateTemplateName,
+  MAX_TEMPLATE_FILE_SIZE_BYTES,
+  resolveMissingAssignmentDependencies,
+  resolveTemplateContents,
+  sanitizeCustomTags,
+  stripSpecialStudentsFromTemplate,
+  TEMPLATE_SECTION_KEYS,
+  TemplateRemovalImpactItem,
+  TemplateSectionKey,
+  TemplateSelectedItemIds,
+  validateTargetYear,
+  validateTemplate,
+} from '../utils/structureTemplate';
+import {
+  inferDefaultMaxGrade,
+  promoteClasses,
+  PromoteClassesResult,
+} from '../utils/classPromotion';
+import { SelectableTemplateItem, TemplateItemSelectionList } from './TemplateItemSelectionList';
+import { TemplatePreviewTab } from './TemplatePreviewTab';
+import BackupPasswordModal from './BackupPasswordModal';
+
+import { BUILT_IN_TEMPLATES } from '../data/builtinStructureTemplates';
+
+export { BUILT_IN_TEMPLATES };
+
+export function getDefaultApplyMode(
+  template: Pick<SchoolStructureTemplate, 'isBuiltIn' | 'sourceYear'>,
+  currentYearLabel?: string
+): 'promote' | 'exact' {
+  if (template.isBuiltIn) return 'exact';
+  const srcYear = template.sourceYear?.trim();
+  if (!srcYear || srcYear === 'Wzorzec') return 'exact';
+  if (currentYearLabel && currentYearLabel.trim() && srcYear !== currentYearLabel.trim()) {
+    return 'exact';
+  }
+  return 'promote';
+}
 
 interface StructureTemplatesModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentAppState: AppState;
-  onApplyTemplate: (newAppState: AppState, targetYearLabel: string, templateName: string) => void;
-  onShowNotification?: (text: string, type?: 'info' | 'success') => void;
+  onApplyTemplate: (
+    newAppState: AppState,
+    targetYearLabel: string,
+    templateName: string,
+    nextSchedData?: SchedData
+  ) => void;
+  onShowNotification?: (text: string, type?: 'info' | 'success' | 'error') => void;
+  archive?: ArchiveEntry[];
+  schedData?: SchedData;
 }
 
-// Built-in starter templates for Polish education system
-const BUILT_IN_TEMPLATES: SchoolStructureTemplate[] = [
-  {
-    id: 'builtin_sp_standard',
-    name: 'Wzorzec: Szkoła Podstawowa (Klasy 1–8)',
-    description: 'Kompletna struktura dla 8-klasowej szkoły podstawowej (16 oddziałów: 1A–8B), 20 gabinetów lekcyjnych, sala gimnastyczna, pracownia informatyczna oraz baza 28 nauczycieli.',
-    createdAt: '2026-08-29T00:00:00.000Z',
-    sourceYear: 'Wzorzec',
-    isBuiltIn: true,
-    schoolType: 'sp',
-    tags: ['Podstawowa', 'Klasy 1-8', '20 sal', '28 nauczycieli'],
-    stats: {
-      classesCount: 16,
-      teachersCount: 28,
-      roomsCount: 20,
-      subjectsCount: 18,
-      buildingsCount: 1,
-      dutySpotsCount: 6
-    },
-    structure: {
-      school: {
-        name: 'Szkoła Podstawowa Wzorcowa',
-        short: 'SP Wzorzec',
-        phone: '+48 22 100 20 30',
-        web: 'sekretariat@sp-wzorzec.edu.pl'
-      },
-      timeslots: [
-        { num: 1, start: '08:00', end: '08:45' },
-        { num: 2, start: '08:55', end: '09:40' },
-        { num: 3, start: '09:50', end: '10:35' },
-        { num: 4, start: '10:55', end: '11:40' },
-        { num: 5, start: '11:50', end: '12:35' },
-        { num: 6, start: '12:45', end: '13:30' },
-        { num: 7, start: '13:40', end: '14:25' },
-        { num: 8, start: '14:35', end: '15:20' }
-      ],
-      hours: ['1', '2', '3', '4', '5', '6', '7', '8'],
-      buildings: [
-        {
-          id: 'bld_main',
-          name: 'Budynek Główny',
-          address: 'ul. Szkolna 1',
-          multi: true
-        }
-      ],
-      floors: [
-        {
-          id: 'fl_0',
-          name: 'Parter (Edukacja Wczesnoszkolna)',
-          color: '#10b981',
-          buildingIdx: 0,
-          segments: [
-            {
-              id: 'seg_0_0',
-              name: 'Skrzydło Klas 1-3 & Świetlica',
-              rooms: [
-                { id: 'r_101', num: '101' },
-                { id: 'r_102', num: '102' },
-                { id: 'r_103', num: '103' },
-                { id: 'r_104', num: '104' },
-                { id: 'r_105', num: '105' },
-                { id: 'r_106', num: '106' },
-                { id: 'r_gym', num: 'SG' }
-              ]
-            }
-          ]
-        },
-        {
-          id: 'fl_1',
-          name: 'Piętro I (Humanistyczne & Językowe)',
-          color: '#3b82f6',
-          buildingIdx: 0,
-          segments: [
-            {
-              id: 'seg_1_0',
-              name: 'Korytarz Główny I',
-              rooms: [
-                { id: 'r_201', num: '201' },
-                { id: 'r_202', num: '202' },
-                { id: 'r_203', num: '203' },
-                { id: 'r_204', num: '204' },
-                { id: 'r_205', num: '205' },
-                { id: 'r_206', num: '206' },
-                { id: 'r_inf1', num: 'INF1' }
-              ]
-            }
-          ]
-        },
-        {
-          id: 'fl_2',
-          name: 'Piętro II (Matematyczno-Przyrodnicze)',
-          color: '#8b5cf6',
-          buildingIdx: 0,
-          segments: [
-            {
-              id: 'seg_2_0',
-              name: 'Korytarz Główny II',
-              rooms: [
-                { id: 'r_301', num: '301' },
-                { id: 'r_302', num: '302' },
-                { id: 'r_303', num: '303' },
-                { id: 'r_304', num: '304' },
-                { id: 'r_305', num: '305' },
-                { id: 'r_306', num: '306' }
-              ]
-            }
-          ]
-        }
-      ],
-      rooms: [
-        { id: 'r_101', name: '101', desc: 'Edukacja wczesnoszkolna 1A', capacity: 25, isGrade1_3: true },
-        { id: 'r_102', name: '102', desc: 'Edukacja wczesnoszkolna 1B', capacity: 25, isGrade1_3: true },
-        { id: 'r_103', name: '103', desc: 'Edukacja wczesnoszkolna 2A', capacity: 25, isGrade1_3: true },
-        { id: 'r_104', name: '104', desc: 'Edukacja wczesnoszkolna 2B', capacity: 25, isGrade1_3: true },
-        { id: 'r_105', name: '105', desc: 'Edukacja wczesnoszkolna 3A', capacity: 25, isGrade1_3: true },
-        { id: 'r_106', name: '106', desc: 'Edukacja wczesnoszkolna 3B', capacity: 25, isGrade1_3: true },
-        { id: 'r_gym', name: 'SG', desc: 'Duża Sala Gimnastyczna', capacity: 60, singleClassLimit: false },
-        { id: 'r_201', name: '201', desc: 'Pracownia Języka Polskiego I', capacity: 30 },
-        { id: 'r_202', name: '202', desc: 'Pracownia Języka Polskiego II', capacity: 30 },
-        { id: 'r_203', name: '203', desc: 'Pracownia Języka Angielskiego', capacity: 20 },
-        { id: 'r_204', name: '204', desc: 'Pracownia Języka Niemieckiego', capacity: 20 },
-        { id: 'r_205', name: '205', desc: 'Pracownia Historyczna', capacity: 30 },
-        { id: 'r_206', name: '206', desc: 'Pracownia Muzyczno-Plastyczna', capacity: 30 },
-        { id: 'r_inf1', name: 'INF1', desc: 'Pracownia Informatyczna (24 st.)', capacity: 26 },
-        { id: 'r_301', name: '301', desc: 'Pracownia Matematyczna I', capacity: 30 },
-        { id: 'r_302', name: '302', desc: 'Pracownia Matematyczna II', capacity: 30 },
-        { id: 'r_303', name: '303', desc: 'Pracownia Biologiczna', capacity: 30 },
-        { id: 'r_304', name: '304', desc: 'Pracownia Chemiczna', capacity: 30 },
-        { id: 'r_305', name: '305', desc: 'Pracownia Fizyczna', capacity: 30 },
-        { id: 'r_306', name: '306', desc: 'Pracownia Geograficzna', capacity: 30 }
-      ],
-      classes: [
-        { id: 'c_1a', name: '1A', color: '#2563eb', groupIds: [] },
-        { id: 'c_1b', name: '1B', color: '#3b82f6', groupIds: [] },
-        { id: 'c_2a', name: '2A', color: '#16a34a', groupIds: [] },
-        { id: 'c_2b', name: '2B', color: '#10b981', groupIds: [] },
-        { id: 'c_3a', name: '3A', color: '#d97706', groupIds: [] },
-        { id: 'c_3b', name: '3B', color: '#f59e0b', groupIds: [] },
-        { id: 'c_4a', name: '4A', color: '#dc2626', groupIds: [] },
-        { id: 'c_4b', name: '4B', color: '#ef4444', groupIds: [] },
-        { id: 'c_5a', name: '5A', color: '#7c3aed', groupIds: [] },
-        { id: 'c_5b', name: '5B', color: '#8b5cf6', groupIds: [] },
-        { id: 'c_6a', name: '6A', color: '#0d9488', groupIds: [] },
-        { id: 'c_6b', name: '6B', color: '#14b8a6', groupIds: [] },
-        { id: 'c_7a', name: '7A', color: '#ea580c', groupIds: [] },
-        { id: 'c_7b', name: '7B', color: '#f97316', groupIds: [] },
-        { id: 'c_8a', name: '8A', color: '#4f46e5', groupIds: [] },
-        { id: 'c_8b', name: '8B', color: '#6366f1', groupIds: [] }
-      ],
-      schoolGroups: [],
-      subjects: [
-        { id: 's_ew', name: 'Edukacja wczesnoszkolna', short: 'EW', color: '#10b981' },
-        { id: 's_jp', name: 'Język polski', short: 'JP', color: '#dc2626' },
-        { id: 's_mat', name: 'Matematyka', short: 'MAT', color: '#16a34a' },
-        { id: 's_ang', name: 'Język angielski', short: 'ANG', color: '#2563eb' },
-        { id: 's_niem', name: 'Język niemiecki', short: 'NIEM', color: '#0284c7' },
-        { id: 's_hist', name: 'Historia', short: 'HIST', color: '#9333ea' },
-        { id: 's_przyr', name: 'Przyroda', short: 'PRZYR', color: '#65a30d' },
-        { id: 's_biol', name: 'Biologia', short: 'BIOL', color: '#059669' },
-        { id: 's_chem', name: 'Chemia', short: 'CHEM', color: '#d97706' },
-        { id: 's_fiz', name: 'Fizyka', short: 'FIZ', color: '#7c3aed' },
-        { id: 's_geog', name: 'Geografia', short: 'GEOG', color: '#ea580c' },
-        { id: 's_inf', name: 'Informatyka', short: 'INF', color: '#0d9488' },
-        { id: 's_muz', name: 'Muzyka', short: 'MUZ', color: '#db2777' },
-        { id: 's_plas', name: 'Plastyka', short: 'PLAS', color: '#ec4899' },
-        { id: 's_tech', name: 'Technika', short: 'TECH', color: '#475569' },
-        { id: 's_wf', name: 'Wychowanie fizyczne', short: 'WF', color: '#334155', defaultGroupPattern: 'wf' },
-        { id: 's_rel', name: 'Religia / Etyka', short: 'REL', color: '#14b8a6', defaultGroupPattern: 'religia' },
-        { id: 's_gw', name: 'Godzina z wychowawcą', short: 'GW', color: '#06b6d4' }
-      ],
-      teachers: [
-        { id: 't_akow', first: 'Anna', last: 'Kowalska', abbr: 'AKOW', maxHours: 18, color: '#2563eb' },
-        { id: 't_jnow', first: 'Jan', last: 'Nowak', abbr: 'JNOW', maxHours: 18, color: '#16a34a' },
-        { id: 't_mwis', first: 'Maria', last: 'Wiśniewska', abbr: 'MWIS', maxHours: 18, color: '#dc2626' },
-        { id: 't_pwoj', first: 'Piotr', last: 'Wójcik', abbr: 'PWOJ', maxHours: 18, color: '#d97706' },
-        { id: 't_kkow', first: 'Katarzyna', last: 'Kowalczyk', abbr: 'KKOW', maxHours: 18, color: '#7c3aed' },
-        { id: 't_tziel', first: 'Tomasz', last: 'Zieliński', abbr: 'TZIEL', maxHours: 18, color: '#0d9488' },
-        { id: 't_aszym', first: 'Agnieszka', last: 'Szymańska', abbr: 'ASZYM', maxHours: 18, color: '#ea580c' },
-        { id: 't_mwoz', first: 'Michał', last: 'Woźniak', abbr: 'MWOZ', maxHours: 18, color: '#4f46e5' },
-        { id: 't_ekoz', first: 'Ewa', last: 'Kozłowska', abbr: 'EKOZ', maxHours: 18, color: '#db2777' },
-        { id: 't_kjan', first: 'Krzysztof', last: 'Jankowski', abbr: 'KJAN', maxHours: 18, color: '#0284c7' },
-        { id: 't_bmaz', first: 'Barbara', last: 'Mazur', abbr: 'BMAZ', maxHours: 18, color: '#10b981' },
-        { id: 't_wkwia', first: 'Wojciech', last: 'Kwiatkowski', abbr: 'WKWIA', maxHours: 18, color: '#b45309' },
-        { id: 't_dkraw', first: 'Dorota', last: 'Krawczyk', abbr: 'DKRAW', maxHours: 18, color: '#b91c1c' },
-        { id: 't_rpaw', first: 'Robert', last: 'Pawlak', abbr: 'RPAW', maxHours: 18, color: '#6d28d9' },
-        { id: 't_mpod', first: 'Magdalena', last: 'Piotrowska', abbr: 'MPIOT', maxHours: 18, color: '#0f766e' },
-        { id: 't_ggrab', first: 'Grzegorz', last: 'Grabowski', abbr: 'GGRAB', maxHours: 18, color: '#d35400' },
-        { id: 't_jnowa', first: 'Joanna', last: 'Nowakowska', abbr: 'JNOWA', maxHours: 18, color: '#3949ab' },
-        { id: 't_apad', first: 'Adam', last: 'Pawłowski', abbr: 'APAW', maxHours: 18, color: '#c026d3' },
-        { id: 't_mwal', first: 'Monika', last: 'Walczak', abbr: 'MWAL', maxHours: 18, color: '#0369a1' },
-        { id: 't_lolsz', first: 'Łukasz', last: 'Olszewski', abbr: 'LOLSZ', maxHours: 18, color: '#15803d' },
-        { id: 't_ajab', first: 'Aleksandra', last: 'Jabłońska', abbr: 'AJAB', maxHours: 18, color: '#f59e0b' },
-        { id: 't_kmaj', first: 'Kamil', last: 'Majewski', abbr: 'KMAJ', maxHours: 18, color: '#f87171' },
-        { id: 't_sdud', first: 'Sylwia', last: 'Dudek', abbr: 'SDUD', maxHours: 18, color: '#8b5cf6' },
-        { id: 't_mstas', first: 'Marcin', last: 'Stępień', abbr: 'MSTEP', maxHours: 18, color: '#14b8a6' },
-        { id: 't_iadm', first: 'Izabela', last: 'Adamczyk', abbr: 'IADM', maxHours: 18, color: '#fb923c' },
-        { id: 't_ddud', first: 'Damian', last: 'Dudek', abbr: 'DDUD', maxHours: 18, color: '#6366f1' },
-        { id: 't_nwie', first: 'Natalia', last: 'Wieczorek', abbr: 'NWIE', maxHours: 18, color: '#ec4899' },
-        { id: 't_plis', first: 'Paweł', last: 'Lis', abbr: 'PLIS', maxHours: 18, color: '#38bdf8' }
-      ],
-      dutySpots: [
-        { id: 'm_p_l', name: 'Parter – Skrzydło Lewe (Klasy 1-3)', desc: 'Korytarz edukacji wczesnoszkolnej', teachersNeeded: 1 },
-        { id: 'm_p_p', name: 'Parter – Hol Główny & Szatnie', desc: 'Wejście główne i szatnie', teachersNeeded: 1 },
-        { id: 'm_p1_l', name: 'Piętro I – Skrzydło Lewe', desc: 'Sale 201-203', teachersNeeded: 1 },
-        { id: 'm_p1_p', name: 'Piętro I – Skrzydło Prawe', desc: 'Sale 204-206 i INF', teachersNeeded: 1 },
-        { id: 'm_p2_l', name: 'Piętro II – Skrzydło Lewe', desc: 'Sale 301-303', teachersNeeded: 1 },
-        { id: 'm_p2_p', name: 'Piętro II – Skrzydło Prawe', desc: 'Sale 304-306', teachersNeeded: 1 }
-      ],
-      dutyBreaks: [
-        { num: 1, start: '08:45', end: '08:55', name: 'Przerwa 1' },
-        { num: 2, start: '09:40', end: '09:50', name: 'Przerwa 2' },
-        { num: 3, start: '10:35', end: '10:55', name: 'Przerwa obiadowa (20 min)' },
-        { num: 4, start: '11:40', end: '11:50', name: 'Przerwa 4' },
-        { num: 5, start: '12:35', end: '12:45', name: 'Przerwa 5' },
-        { num: 6, start: '13:30', end: '13:40', name: 'Przerwa 6' },
-        { num: 7, start: '14:25', end: '14:35', name: 'Przerwa 7' }
-      ]
-    }
-  },
-  {
-    id: 'builtin_lo_standard',
-    name: 'Wzorzec: Liceum Ogólnokształcące (4-letnie)',
-    description: 'Struktura 4-letniego liceum ogólnokształcącego z profilami klasowymi (1A–4D, 16 oddziałów), pracowniami specjalistycznymi, siatką przedmiotów rozszerzonych i 30 nauczycielami.',
-    createdAt: '2026-08-29T00:00:00.000Z',
-    sourceYear: 'Wzorzec',
-    isBuiltIn: true,
-    schoolType: 'lo',
-    tags: ['Liceum', '4-letnie', 'Klasy 1-4', 'Profile', '30 nauczycieli'],
-    stats: {
-      classesCount: 16,
-      teachersCount: 30,
-      roomsCount: 22,
-      subjectsCount: 20,
-      buildingsCount: 1,
-      dutySpotsCount: 6
-    },
-    structure: {
-      school: {
-        name: 'I Liceum Ogólnokształcące im. Komisji Edukacji Narodowej',
-        short: 'I LO',
-        phone: '+48 22 800 90 10',
-        web: 'sekretariat@ilo-liceum.edu.pl'
-      },
-      timeslots: [
-        { num: 1, start: '08:00', end: '08:45' },
-        { num: 2, start: '08:55', end: '09:40' },
-        { num: 3, start: '09:50', end: '10:35' },
-        { num: 4, start: '10:45', end: '11:30' },
-        { num: 5, start: '11:45', end: '12:30' },
-        { num: 6, start: '12:45', end: '13:30' },
-        { num: 7, start: '13:40', end: '14:25' },
-        { num: 8, start: '14:35', end: '15:20' }
-      ],
-      hours: ['1', '2', '3', '4', '5', '6', '7', '8'],
-      buildings: [
-        { id: 'bld_lo', name: 'Gmach Główny LO', address: 'ul. Mickiewicza 15', multi: true }
-      ],
-      floors: [
-        {
-          id: 'fl_lo_0',
-          name: 'Parter (Administracja & Sport)',
-          color: '#0284c7',
-          buildingIdx: 0,
-          segments: [
-            {
-              id: 'seg_lo_0',
-              name: 'Hol Główny',
-              rooms: [
-                { id: 'r_lo_sg1', num: 'SG1' },
-                { id: 'r_lo_sg2', num: 'SG2' },
-                { id: 'r_lo_01', num: '01' }
-              ]
-            }
-          ]
-        },
-        {
-          id: 'fl_lo_1',
-          name: 'Piętro I (Humanistyka & Języki)',
-          color: '#7c3aed',
-          buildingIdx: 0,
-          segments: [
-            {
-              id: 'seg_lo_1',
-              name: 'Skrzydło I',
-              rooms: [
-                { id: 'r_lo_101', num: '101' },
-                { id: 'r_lo_102', num: '102' },
-                { id: 'r_lo_103', num: '103' },
-                { id: 'r_lo_104', num: '104' },
-                { id: 'r_lo_105', num: '105' },
-                { id: 'r_lo_106', num: '106' }
-              ]
-            }
-          ]
-        },
-        {
-          id: 'fl_lo_2',
-          name: 'Piętro II (Ścisłe & Przyrodnicze)',
-          color: '#10b981',
-          buildingIdx: 0,
-          segments: [
-            {
-              id: 'seg_lo_2',
-              name: 'Skrzydło II',
-              rooms: [
-                { id: 'r_lo_201', num: '201' },
-                { id: 'r_lo_202', num: '202' },
-                { id: 'r_lo_203', num: '203' },
-                { id: 'r_lo_204', num: '204' },
-                { id: 'r_lo_205', num: '205' },
-                { id: 'r_lo_206', num: '206' }
-              ]
-            }
-          ]
-        }
-      ],
-      rooms: [
-        { id: 'r_lo_sg1', name: 'SG1', desc: 'Duża Hala Sportowa', capacity: 60 },
-        { id: 'r_lo_sg2', name: 'SG2', desc: 'Sala Fitness / Siłownia', capacity: 30 },
-        { id: 'r_lo_01', name: '01', desc: 'Aula Wykładowa', capacity: 90 },
-        { id: 'r_lo_101', name: '101', desc: 'Pracownia Języka Polskiego I', capacity: 32 },
-        { id: 'r_lo_102', name: '102', desc: 'Pracownia Języka Polskiego II', capacity: 32 },
-        { id: 'r_lo_103', name: '103', desc: 'Pracownia Języka Angielskiego I', capacity: 20 },
-        { id: 'r_lo_104', name: '104', desc: 'Pracownia Języka Angielskiego II', capacity: 20 },
-        { id: 'r_lo_105', name: '105', desc: 'Pracownia Języków Romańskich', capacity: 20 },
-        { id: 'r_lo_106', name: '106', desc: 'Pracownia Historyczna / WOS', capacity: 32 },
-        { id: 'r_lo_201', name: '201', desc: 'Pracownia Matematyczna A', capacity: 32 },
-        { id: 'r_lo_202', name: '202', desc: 'Pracownia Matematyczna B', capacity: 32 },
-        { id: 'r_lo_203', name: '203', desc: 'Laboratorium Fizyczne', capacity: 32 },
-        { id: 'r_lo_204', name: '204', desc: 'Laboratorium Chemiczne', capacity: 32 },
-        { id: 'r_lo_205', name: '205', desc: 'Laboratorium Biologiczne', capacity: 32 },
-        { id: 'r_lo_206', name: '206', desc: 'Pracownia Geograficzna', capacity: 32 }
-      ],
-      classes: [
-        { id: 'c_lo_1a', name: '1A (mat-fiz)', color: '#2563eb', groupIds: [] },
-        { id: 'c_lo_1b', name: '1B (biol-chem)', color: '#16a34a', groupIds: [] },
-        { id: 'c_lo_1c', name: '1C (hum)', color: '#dc2626', groupIds: [] },
-        { id: 'c_lo_1d', name: '1D (jęz-geog)', color: '#d97706', groupIds: [] },
-        { id: 'c_lo_2a', name: '2A (mat-fiz)', color: '#3b82f6', groupIds: [] },
-        { id: 'c_lo_2b', name: '2B (biol-chem)', color: '#10b981', groupIds: [] },
-        { id: 'c_lo_2c', name: '2C (hum)', color: '#ef4444', groupIds: [] },
-        { id: 'c_lo_2d', name: '2D (jęz-geog)', color: '#f59e0b', groupIds: [] },
-        { id: 'c_lo_3a', name: '3A (mat-fiz)', color: '#60a5fa', groupIds: [] },
-        { id: 'c_lo_3b', name: '3B (biol-chem)', color: '#34d399', groupIds: [] },
-        { id: 'c_lo_3c', name: '3C (hum)', color: '#f87171', groupIds: [] },
-        { id: 'c_lo_3d', name: '3D (jęz-geog)', color: '#fbbf24', groupIds: [] },
-        { id: 'c_lo_4a', name: '4A (mat-fiz)', color: '#7c3aed', groupIds: [] },
-        { id: 'c_lo_4b', name: '4B (biol-chem)', color: '#0d9488', groupIds: [] },
-        { id: 'c_lo_4c', name: '4C (hum)', color: '#e11d48', groupIds: [] },
-        { id: 'c_lo_4d', name: '4D (jęz-geog)', color: '#ea580c', groupIds: [] }
-      ],
-      schoolGroups: [],
-      subjects: [
-        { id: 's_lo_jp', name: 'Język polski', short: 'JP', color: '#dc2626' },
-        { id: 's_lo_mat', name: 'Matematyka', short: 'MAT', color: '#16a34a' },
-        { id: 's_lo_ang', name: 'Język angielski', short: 'ANG', color: '#2563eb' },
-        { id: 's_lo_niem', name: 'Język niemiecki', short: 'NIEM', color: '#0284c7' },
-        { id: 's_lo_hisz', name: 'Język hiszpański', short: 'HISZ', color: '#ea580c' },
-        { id: 's_lo_hist', name: 'Historia', short: 'HIST', color: '#9333ea' },
-        { id: 's_lo_wos', name: 'Wiedza o społeczeństwie', short: 'WOS', color: '#c026d3' },
-        { id: 's_lo_hit', name: 'Historia i teraźniejszość', short: 'HIT', color: '#475569' },
-        { id: 's_lo_filo', name: 'Filozofia', short: 'FILO', color: '#a55eea' },
-        { id: 's_lo_biol', name: 'Biologia', short: 'BIOL', color: '#059669' },
-        { id: 's_lo_chem', name: 'Chemia', short: 'CHEM', color: '#d97706' },
-        { id: 's_lo_fiz', name: 'Fizyka', short: 'FIZ', color: '#7c3aed' },
-        { id: 's_lo_geog', name: 'Geografia', short: 'GEOG', color: '#f97316' },
-        { id: 's_lo_inf', name: 'Informatyka', short: 'INF', color: '#0d9488' },
-        { id: 's_lo_biz', name: 'Biznes i zarządzanie', short: 'BIZ', color: '#0284c7' },
-        { id: 's_lo_edb', name: 'Edukacja dla bezpieczeństwa', short: 'EDB', color: '#ff4757' },
-        { id: 's_lo_wf', name: 'Wychowanie fizyczne', short: 'WF', color: '#334155', defaultGroupPattern: 'wf' },
-        { id: 's_lo_rel', name: 'Religia / Etyka', short: 'REL', color: '#14b8a6', defaultGroupPattern: 'religia' },
-        { id: 's_lo_gw', name: 'Godzina z wychowawcą', short: 'GW', color: '#06b6d4' }
-      ],
-      teachers: [
-        { id: 't_lo_1', first: 'Aleksander', last: 'Nowicki', abbr: 'ANOW', maxHours: 18, color: '#2563eb' },
-        { id: 't_lo_2', first: 'Beata', last: 'Pawłowska', abbr: 'BPAW', maxHours: 18, color: '#16a34a' },
-        { id: 't_lo_3', first: 'Cezary', last: 'Kaczmarek', abbr: 'CKACZ', maxHours: 18, color: '#dc2626' },
-        { id: 't_lo_4', first: 'Danuta', last: 'Borkowska', abbr: 'DBORK', maxHours: 18, color: '#d97706' },
-        { id: 't_lo_5', first: 'Edward', last: 'Sikora', abbr: 'ESIK', maxHours: 18, color: '#7c3aed' },
-        { id: 't_lo_6', first: 'Felicja', last: 'Włodarczyk', abbr: 'FWLOD', maxHours: 18, color: '#0d9488' },
-        { id: 't_lo_7', first: 'Gabriel', last: 'Czarnecki', abbr: 'GCZAR', maxHours: 18, color: '#ea580c' },
-        { id: 't_lo_8', first: 'Helena', last: 'Sawicka', abbr: 'HSAW', maxHours: 18, color: '#4f46e5' },
-        { id: 't_lo_9', first: 'Igor', last: 'Głowacki', abbr: 'IGLOW', maxHours: 18, color: '#db2777' },
-        { id: 't_lo_10', first: 'Justyna', last: 'Marciniak', abbr: 'JMARC', maxHours: 18, color: '#0284c7' }
-      ],
-      dutySpots: [
-        { id: 'm_lo_h1', name: 'Hol Główny & Szatnie', teachersNeeded: 1 },
-        { id: 'm_lo_p1', name: 'Piętro I – Korytarz Główny', teachersNeeded: 1 },
-        { id: 'm_lo_p2', name: 'Piętro II – Korytarz Główny', teachersNeeded: 1 }
-      ],
-      dutyBreaks: [
-        { num: 1, start: '08:45', end: '08:55', name: 'Przerwa 1' },
-        { num: 2, start: '09:40', end: '09:50', name: 'Przerwa 2' },
-        { num: 3, start: '10:35', end: '10:45', name: 'Przerwa 3' },
-        { num: 4, start: '11:30', end: '11:45', name: 'Przerwa obiadowa I' },
-        { num: 5, start: '12:30', end: '12:45', name: 'Przerwa obiadowa II' }
-      ]
-    }
-  }
-];
+const DEFAULT_TEMPLATE_OPTIONS: Required<SchoolStructureTemplateContents> = {
+  schoolInfo: true,
+  timeslots: true,
+  pensumConfig: true,
+  infrastructure: true,
+  subjects: true,
+  teachers: true,
+  supportStaff: true,
+  classes: true,
+  schoolGroups: true,
+  specialStudents: false,
+  homerooms: true,
+  assignments: true,
+  dutySpots: true,
+  dutyBreaksSettings: true,
+  generatorSettings: true,
+};
+
+const TEMPLATE_SECTION_LABELS: Record<TemplateSectionKey, string> = {
+  schoolInfo: 'Dane szkoły',
+  timeslots: 'Dzwonki',
+  pensumConfig: 'Pensum bazowe',
+  infrastructure: 'Budynki, piętra i sale',
+  subjects: 'Przedmioty',
+  teachers: 'Nauczyciele',
+  supportStaff: 'Personel niepedagogiczny',
+  classes: 'Klasy',
+  schoolGroups: 'Grupy szkolne',
+  specialStudents: 'Uczniowie ze wsparciem (dane osobowe)',
+  homerooms: 'Gabinety domowe',
+  assignments: 'Przydziały lekcji',
+  dutySpots: 'Miejsca dyżurów',
+  dutyBreaksSettings: 'Przerwy i ustawienia dyżurów',
+  generatorSettings: 'Ustawienia generatora i role (teacherConfigs)',
+};
+
+const SECTION_TO_ID_FIELD: Partial<Record<TemplateSectionKey, keyof TemplateSelectedItemIds>> = {
+  classes: 'classIds',
+  teachers: 'teacherIds',
+  infrastructure: 'roomIds',
+  subjects: 'subjectIds',
+  dutySpots: 'dutySpotIds',
+  supportStaff: 'supportStaffIds',
+  schoolGroups: 'schoolGroupIds',
+  specialStudents: 'specialStudentIds',
+  homerooms: 'homeroomKeys',
+  assignments: 'assignmentIds',
+};
+
+const SECTION_TO_IMPACT_CATEGORY: Partial<Record<TemplateSectionKey, TemplateRemovalImpactItem['category']>> = {
+  classes: 'classes',
+  teachers: 'teachers',
+  infrastructure: 'rooms',
+  subjects: 'subjects',
+  schoolGroups: 'schoolGroups',
+};
+
+function buildSelectableItemsBySection(
+  source: Partial<SchoolStructureTemplate['structure']> | null | undefined
+): Partial<Record<TemplateSectionKey, SelectableTemplateItem[]>> {
+  const s = source ?? {};
+  const classMap = new Map((s.classes || []).map((c) => [c.id, c.name]));
+  const teacherMap = new Map((s.teachers || []).map((t) => [t.id, `${t.first} ${t.last} (${t.abbr})`]));
+  const subjectMap = new Map((s.subjects || []).map((sub) => [sub.id, `${sub.name} (${sub.short})`]));
+  const roomMap = new Map((s.rooms || []).map((r) => [r.id, r.name]));
+
+  return {
+    classes: (s.classes || []).map((c) => ({
+      id: c.id,
+      label: c.name,
+      sublabel: c.students ? `Uczniów: ${c.students}` : undefined,
+      badge: 'Klasa',
+    })),
+    teachers: (s.teachers || []).map((t) => ({
+      id: t.id,
+      label: `${t.first} ${t.last} (${t.abbr})`,
+      sublabel: t.maxHours ? `Pensum/max: ${t.maxHours}h` : undefined,
+      badge: t.abbr,
+    })),
+    infrastructure: (s.rooms || []).map((r) => ({
+      id: r.id,
+      label: `Sala ${r.name}`,
+      sublabel: r.desc || undefined,
+      badge: r.capacity ? `${r.capacity} os.` : undefined,
+    })),
+    subjects: (s.subjects || []).map((sub) => ({
+      id: sub.id,
+      label: `${sub.name} (${sub.short})`,
+      sublabel: sub.defaultGroupPattern ? `Podział: ${sub.defaultGroupPattern}` : undefined,
+      badge: sub.short,
+    })),
+    dutySpots: (s.dutySpots || []).map((sp) => ({
+      id: sp.id,
+      label: sp.name,
+      sublabel: sp.desc || undefined,
+      badge: sp.teachersNeeded ? `${sp.teachersNeeded} dyż.` : undefined,
+    })),
+    supportStaff: (s.supportStaff || []).map((st) => ({
+      id: st.id,
+      label: `${st.first} ${st.last} (${st.abbr})`,
+      sublabel: st.role || undefined,
+      badge: st.abbr,
+    })),
+    schoolGroups: (s.schoolGroups || []).map((g) => ({
+      id: g.id,
+      label: g.name,
+      sublabel: g.classId ? `Klasa: ${classMap.get(g.classId) || g.classId}` : 'Międzyklasowa',
+    })),
+    specialStudents: (s.specialStudents || []).map((st) => ({
+      id: st.id,
+      label: `${st.firstName} ${st.lastName}`,
+      sublabel: `${st.type}${st.classId ? ` · ${classMap.get(st.classId) || st.classId}` : ''}`,
+      badge: st.type,
+    })),
+    homerooms: Object.entries(s.homerooms || {}).map(([roomKey, hr]) => ({
+      id: roomKey,
+      label: `${roomKey} → ${hr.className}`,
+      sublabel: hr.teacherAbbr ? `Wychowawca: ${hr.teacherAbbr}` : undefined,
+    })),
+    assignments: (s.assignments || []).map((asg) => ({
+      id: asg.id,
+      label: `${classMap.get(asg.classId) || asg.classId} · ${subjectMap.get(asg.subjectId) || asg.subjectId}`,
+      sublabel: `${asg.teacherId ? teacherMap.get(asg.teacherId) || asg.teacherId : 'Wakat'}${
+        asg.roomId ? ` · s. ${roomMap.get(asg.roomId) || asg.roomId}` : ''
+      }`,
+      badge: `${asg.hoursPerWeek}h`,
+    })),
+  };
+}
 
 export default function StructureTemplatesModal({
   isOpen,
   onClose,
   currentAppState,
   onApplyTemplate,
-  onShowNotification
+  onShowNotification,
+  archive,
+  schedData,
 }: StructureTemplatesModalProps) {
   const [activeTab, setActiveTab] = useState<'browse' | 'save' | 'preview'>('browse');
   const [userTemplates, setUserTemplates] = useState<SchoolStructureTemplate[]>([]);
@@ -445,18 +239,77 @@ export default function StructureTemplatesModal({
     return `Szablon struktury – ${currentAppState.school?.short || currentAppState.school?.name || 'Moja Szkoła'} (${currentAppState.yearLabel || 'Bieżący'})`;
   });
   const [saveDesc, setSaveDesc] = useState('');
+  const [saveTagsInput, setSaveTagsInput] = useState('');
   const [saveSchoolType, setSaveSchoolType] = useState<'sp' | 'lo' | 'tech' | 'bs' | 'zsp' | 'custom'>('sp');
-  
-  const [saveOptions, setSaveOptions] = useState({
-    schoolInfo: true,
-    infrastructure: true,
-    subjects: true,
-    teachers: true,
-    classes: true,
-    homerooms: true,
-    assignments: true,
-    dutySpots: true
-  });
+  const [saveNameError, setSaveNameError] = useState<string | null>(null);
+
+  const [importError, setImportError] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+
+  const [saveOptions, setSaveOptions] = useState<Required<SchoolStructureTemplateContents>>(() => ({
+    ...DEFAULT_TEMPLATE_OPTIONS,
+  }));
+
+  const currentAppSourceStructure = useMemo(
+    () => appStateToTemplateStructure(currentAppState),
+    [currentAppState]
+  );
+
+  const [saveSelectedIds, setSaveSelectedIds] = useState<TemplateSelectedItemIds>(() =>
+    buildFullSelectedItemIds(appStateToTemplateStructure(currentAppState))
+  );
+  const [expandedSaveSections, setExpandedSaveSections] = useState<Partial<Record<TemplateSectionKey, boolean>>>({});
+
+  const saveSelectableItemsBySection = useMemo(
+    () => buildSelectableItemsBySection(currentAppSourceStructure),
+    [currentAppSourceStructure]
+  );
+
+  const saveDependencyAnalysis = useMemo(
+    () => analyzeTemplateSelectionDependencies(currentAppSourceStructure, saveOptions, saveSelectedIds),
+    [currentAppSourceStructure, saveOptions, saveSelectedIds]
+  );
+
+  const saveImpactsByCategory = useMemo(() => {
+    const grouped: Partial<Record<TemplateRemovalImpactItem['category'], Record<string, string[]>>> = {};
+    saveDependencyAnalysis.removalImpacts.forEach((imp) => {
+      if (!grouped[imp.category]) {
+        grouped[imp.category] = {};
+      }
+      grouped[imp.category]![imp.itemId] = imp.effects;
+    });
+    return grouped;
+  }, [saveDependencyAnalysis]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSaveSelectedIds(buildFullSelectedItemIds(currentAppSourceStructure));
+    setSaveOptions({ ...DEFAULT_TEMPLATE_OPTIONS });
+    setAnonymizeTeachers(false);
+    setSaveNameError(null);
+  }, [isOpen, currentAppSourceStructure]);
+
+  // --- Privacy, Anonymization & Encrypted Export/Import State ---
+  const [anonymizeTeachers, setAnonymizeTeachers] = useState(false);
+  const [overwriteAnonymizeTeachers, setOverwriteAnonymizeTeachers] = useState(false);
+  const [pendingSpeExportTemplate, setPendingSpeExportTemplate] = useState<SchoolStructureTemplate | null>(null);
+  const [confirmSpeExportRodo, setConfirmSpeExportRodo] = useState(false);
+  const [pendingPasswordExportTemplate, setPendingPasswordExportTemplate] = useState<SchoolStructureTemplate | null>(null);
+  const [pendingEncryptedImport, setPendingEncryptedImport] = useState<{
+    fileName: string;
+    rawContent: string;
+  } | null>(null);
+  const [importPasswordError, setImportPasswordError] = useState('');
+
+  // --- Edit / Overwrite / Delete Management State ---
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editTagsInput, setEditTagsInput] = useState('');
+  const [editNameError, setEditNameError] = useState<string | null>(null);
+  const [pendingOverwriteTemplate, setPendingOverwriteTemplate] = useState<SchoolStructureTemplate | null>(null);
+  const [overwriteKeepExistingScope, setOverwriteKeepExistingScope] = useState(true);
+  const [pendingDeleteTemplate, setPendingDeleteTemplate] = useState<SchoolStructureTemplate | null>(null);
 
   // --- Apply Template Options State ---
   const [targetYear, setTargetYear] = useState(() => {
@@ -470,29 +323,93 @@ export default function StructureTemplatesModal({
     const curYear = new Date().getFullYear();
     return `${curYear + 1}/${curYear + 2}`;
   });
+  const targetYearInputRef = useRef<HTMLInputElement | null>(null);
+  const [yearValidationError, setYearValidationError] = useState<string | null>(null);
+  const [pendingApplyConfirm, setPendingApplyConfirm] = useState<BuildAppStateResult | null>(null);
 
-  const [applyMode, setApplyMode] = useState<'promote' | 'exact'>('promote');
+  const [applyMode, setApplyMode] = useState<'promote' | 'exact'>('exact');
+  const [applyMaxGrade, setApplyMaxGrade] = useState<number>(8);
+  const [copyPreviousAssignments, setCopyPreviousAssignments] = useState<boolean>(true);
   const [clearLessons, setClearLessons] = useState(true);
-  const [applyOptions, setApplyOptions] = useState({
-    schoolInfo: true,
-    infrastructure: true,
-    subjects: true,
-    teachers: true,
-    classes: true,
-    homerooms: true,
-    assignments: true,
-    dutySpots: true
-  });
+  const [applyOptions, setApplyOptions] = useState<Required<SchoolStructureTemplateContents>>(() => ({
+    ...DEFAULT_TEMPLATE_OPTIONS,
+  }));
+  const [previewSelectedIds, setPreviewSelectedIds] = useState<TemplateSelectedItemIds>(() =>
+    buildFullSelectedItemIds(null)
+  );
 
-  // Load user templates from DB
+  const selectedTemplateContents = useMemo(
+    () => (selectedTemplate ? resolveTemplateContents(selectedTemplate) : null),
+    [selectedTemplate]
+  );
+
+  const previewDependencyAnalysis = useMemo(
+    () =>
+      selectedTemplate
+        ? analyzeTemplateSelectionDependencies(selectedTemplate.structure, applyOptions, previewSelectedIds)
+        : null,
+    [selectedTemplate, applyOptions, previewSelectedIds]
+  );
+
+  const willPromoteClasses = Boolean(
+    selectedTemplateContents?.classes && applyOptions.classes && applyMode === 'promote'
+  );
+
+  useEffect(() => {
+    if (willPromoteClasses && !clearLessons) {
+      setClearLessons(true);
+    }
+  }, [willPromoteClasses, clearLessons]);
+
+  const applyPromotionPreview: PromoteClassesResult | null = useMemo(() => {
+    if (!selectedTemplate || !selectedTemplateContents?.classes || !applyOptions.classes) {
+      return null;
+    }
+    return promoteClasses(selectedTemplate.structure.classes || [], {
+      maxGrade: applyMaxGrade,
+      mode: applyMode,
+      schoolType: selectedTemplate.schoolType,
+    });
+  }, [selectedTemplate, selectedTemplateContents, applyOptions.classes, applyMaxGrade, applyMode]);
+
+  useEffect(() => {
+    if (!selectedTemplate) return;
+    setApplyOptions(resolveTemplateContents(selectedTemplate));
+    setPreviewSelectedIds(buildFullSelectedItemIds(selectedTemplate.structure));
+    setApplyMode(getDefaultApplyMode(selectedTemplate, currentAppState.yearLabel));
+    setApplyMaxGrade(
+      inferDefaultMaxGrade(selectedTemplate.structure.classes || [], selectedTemplate.schoolType)
+    );
+    setCopyPreviousAssignments(true);
+    setPendingApplyConfirm(null);
+    setYearValidationError(null);
+    setEditingTemplateId(null);
+    setEditNameError(null);
+  }, [selectedTemplate, currentAppState.yearLabel]);
+
+  // Load user templates from DB (validated element-by-element)
   useEffect(() => {
     if (!isOpen) return;
+    setImportError(null);
+    setStorageError(null);
     const loadTemplates = async () => {
       try {
-        const stored = await getStorageItem<SchoolStructureTemplate[]>(STORAGE_KEYS.STRUCTURE_TEMPLATES);
-        if (stored && Array.isArray(stored)) {
-          setUserTemplates(stored);
+        const stored = await getStorageItem<unknown>(STORAGE_KEYS.STRUCTURE_TEMPLATES);
+        if (stored === null || stored === undefined) return;
+        if (!Array.isArray(stored)) {
+          console.warn('Nieprawidłowy format zapisanych szablonów struktury w bazie (oczekiwano tablicy).');
+          return;
         }
+        const validated: SchoolStructureTemplate[] = [];
+        stored.forEach((rawItem, idx) => {
+          const res = validateTemplate(rawItem);
+          if (res.isValid && res.data) {
+            validated.push(res.data);
+          } else {
+            console.warn(`Pominięto uszkodzony szablon struktury w pamięci (indeks ${idx}):`, res.errors);
+          }
+        });
+        setUserTemplates(validated);
       } catch (err) {
         console.error('Error loading structure templates:', err);
       }
@@ -523,342 +440,519 @@ export default function StructureTemplatesModal({
     });
   }, [allTemplates, searchQuery, filterType]);
 
-  const notify = (msg: string, type: 'info' | 'success' = 'success') => {
+  const notify = (msg: string, type: 'info' | 'success' | 'error' = 'success') => {
     if (onShowNotification) {
       onShowNotification(msg, type);
     }
   };
 
+  const persistUserTemplates = async (
+    nextTemplates: SchoolStructureTemplate[],
+    errorLabel: string
+  ): Promise<boolean> => {
+    setStorageError(null);
+    try {
+      await setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, nextTemplates);
+      setUserTemplates(nextTemplates);
+      return true;
+    } catch (err) {
+      console.error(errorLabel, err);
+      const errMsg = `${errorLabel} Zmiany nie zostały zapisane w pamięci przeglądarki.`;
+      setStorageError(errMsg);
+      notify(errMsg, 'error');
+      return false;
+    }
+  };
+
+  // --- SAVE SELECTION HELPERS ---
+  const handleToggleSaveSection = (key: TemplateSectionKey, checked: boolean) => {
+    setSaveOptions((prev) => ({ ...prev, [key]: checked }));
+    const idField = SECTION_TO_ID_FIELD[key];
+    if (idField && checked && saveSelectedIds[idField].length === 0) {
+      const full = buildFullSelectedItemIds(currentAppSourceStructure);
+      if (full[idField].length > 0) {
+        setSaveSelectedIds((prev) => ({ ...prev, [idField]: full[idField] }));
+      }
+    }
+  };
+
+  const handleChangeSaveItemIds = (
+    key: TemplateSectionKey,
+    field: keyof TemplateSelectedItemIds,
+    nextIds: string[],
+    totalCount: number
+  ) => {
+    setSaveSelectedIds((prev) => ({ ...prev, [field]: nextIds }));
+    if (nextIds.length > 0 && !saveOptions[key]) {
+      setSaveOptions((prev) => ({ ...prev, [key]: true }));
+    } else if (nextIds.length === 0 && totalCount > 0 && saveOptions[key]) {
+      setSaveOptions((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+
+  const handleResolveSaveMissingDependencies = () => {
+    const resolved = resolveMissingAssignmentDependencies(
+      currentAppSourceStructure,
+      saveOptions,
+      saveSelectedIds
+    );
+    setSaveOptions(resolved.contents as Required<SchoolStructureTemplateContents>);
+    setSaveSelectedIds(resolved.selectedIds);
+    notify('Dołączono brakujące klasy, nauczycieli, przedmioty, sale i grupy powiązane z przydziałami.', 'info');
+  };
+
   // --- SAVE CURRENT STRUCTURE AS TEMPLATE ---
   const handleSaveCurrentAsTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!saveName.trim()) {
+    const trimmedName = saveName.trim();
+    if (!trimmedName) {
+      setSaveNameError('Podaj nazwę dla nowego szablonu!');
       notify('Podaj nazwę dla nowego szablonu!', 'info');
       return;
     }
 
+    if (isDuplicateTemplateName(trimmedName, allTemplates)) {
+      const dupMsg = 'Szablon o takiej nazwie już istnieje. Wybierz inną nazwę.';
+      setSaveNameError(dupMsg);
+      notify(dupMsg, 'info');
+      return;
+    }
+
+    setSaveNameError(null);
     const templateId = `tpl_usr_${uid()}`;
+    const contents: Required<SchoolStructureTemplateContents> = { ...saveOptions };
+    const structure = buildTemplateStructureFromSelection(
+      currentAppSourceStructure,
+      contents,
+      saveSelectedIds,
+      { anonymizeTeachers }
+    );
+
+    const customTags = sanitizeCustomTags(saveTagsInput.split(','));
+    const computedTags = computeTemplateTags(structure, saveSchoolType);
+    const tags = customTags.length > 0 ? Array.from(new Set([...computedTags, ...customTags])) : computedTags;
+
     const newTemplate: SchoolStructureTemplate = {
       id: templateId,
-      name: saveName.trim(),
+      name: trimmedName,
       description: saveDesc.trim() || undefined,
       createdAt: new Date().toISOString(),
       sourceYear: currentAppState.yearLabel || 'Bieżący',
       isBuiltIn: false,
       schoolType: saveSchoolType,
-      tags: [
-        saveSchoolType.toUpperCase(),
-        `${currentAppState.classes.length} klas`,
-        `${currentAppState.teachers.length} naucz.`,
-        `${currentAppState.planLekcji.rooms.length} sal`
-      ],
-      stats: {
-        classesCount: saveOptions.classes ? currentAppState.classes.length : 0,
-        teachersCount: saveOptions.teachers ? currentAppState.teachers.length : 0,
-        roomsCount: saveOptions.infrastructure ? currentAppState.planLekcji.rooms.length : 0,
-        subjectsCount: saveOptions.subjects ? currentAppState.subjects.length : 0,
-        buildingsCount: saveOptions.infrastructure ? currentAppState.buildings.length : 0,
-        dutySpotsCount: saveOptions.dutySpots ? currentAppState.dyzury.miejsca.length : 0
-      },
-      structure: {
-        school: saveOptions.schoolInfo ? { ...currentAppState.school } : { name: '', short: '' },
-        timeslots: saveOptions.schoolInfo ? JSON.parse(JSON.stringify(currentAppState.timeslots || [])) : [],
-        hours: saveOptions.schoolInfo ? [...currentAppState.hours] : [],
-        buildings: saveOptions.infrastructure ? JSON.parse(JSON.stringify(currentAppState.buildings)) : [],
-        floors: saveOptions.infrastructure ? JSON.parse(JSON.stringify(currentAppState.floors)) : [],
-        rooms: saveOptions.infrastructure ? JSON.parse(JSON.stringify(currentAppState.planLekcji.rooms)) : [],
-        subjects: saveOptions.subjects ? JSON.parse(JSON.stringify(currentAppState.subjects)) : [],
-        teachers: saveOptions.teachers ? JSON.parse(JSON.stringify(currentAppState.teachers)) : [],
-        supportStaff: saveOptions.teachers ? JSON.parse(JSON.stringify(currentAppState.supportStaff || [])) : [],
-        classes: saveOptions.classes ? JSON.parse(JSON.stringify(currentAppState.classes)) : [],
-        schoolGroups: saveOptions.classes ? JSON.parse(JSON.stringify(currentAppState.planLekcji.schoolGroups || [])) : [],
-        homerooms: saveOptions.homerooms ? JSON.parse(JSON.stringify(currentAppState.homerooms || {})) : {},
-        assignments: saveOptions.assignments ? JSON.parse(JSON.stringify(currentAppState.planLekcji.assignments || [])) : [],
-        specialStudents: saveOptions.classes ? JSON.parse(JSON.stringify(currentAppState.planLekcji.specialStudents || [])) : [],
-        dutySpots: saveOptions.dutySpots ? JSON.parse(JSON.stringify(currentAppState.dyzury.miejsca || [])) : [],
-        dutyBreaks: saveOptions.dutySpots ? JSON.parse(JSON.stringify(currentAppState.dyzury.przerwy || [])) : [],
-        dutySettings: saveOptions.dutySpots ? JSON.parse(JSON.stringify(currentAppState.dyzury.settings || {})) : undefined
-      }
+      schemaVersion: 2,
+      contents,
+      tags,
+      ...(customTags.length > 0 ? { customTags } : {}),
+      stats: computeTemplateStats(structure),
+      structure,
     };
 
     const updated = [newTemplate, ...userTemplates];
-    setUserTemplates(updated);
-    await setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, updated);
+    const saved = await persistUserTemplates(updated, 'Błąd zapisu nowego szablonu struktury.');
+    if (!saved) return;
 
     notify(`Zapisano szablon struktury: „${newTemplate.name}”!`, 'success');
+    setSaveTagsInput('');
+    setSaveDesc('');
     setActiveTab('browse');
     setSelectedTemplate(newTemplate);
   };
 
-  // --- DELETE TEMPLATE ---
-  const handleDeleteTemplate = async (templateId: string, templateName: string) => {
-    if (!confirm(`Czy na pewno chcesz usunąć szablon „${templateName}”?`)) return;
-
-    const updated = userTemplates.filter(t => t.id !== templateId);
-    setUserTemplates(updated);
-    await setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, updated);
-
-    if (selectedTemplate?.id === templateId) {
-      setSelectedTemplate(null);
-    }
-    notify(`Usunięto szablon: ${templateName}`, 'info');
+  // --- EDIT TEMPLATE METADATA (NAME / DESCRIPTION / TAGS) ---
+  const handleStartEditTemplate = (template: SchoolStructureTemplate) => {
+    if (template.isBuiltIn) return;
+    setEditingTemplateId(template.id);
+    setEditName(template.name);
+    setEditDesc(template.description || '');
+    setEditTagsInput((template.customTags || []).join(', '));
+    setEditNameError(null);
   };
 
-  // --- APPLY TEMPLATE TO APP STATE ---
-  const handleExecuteApply = () => {
-    if (!selectedTemplate) return;
-
-    if (!targetYear.trim()) {
-      notify('Wpisz prawidłowy docelowy rok szkolny (np. 2027/2028)!', 'info');
+  const handleSaveTemplateEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTemplateId) return;
+    const trimmedName = editName.trim();
+    if (!trimmedName) {
+      setEditNameError('Nazwa szablonu nie może być pusta.');
+      return;
+    }
+    if (isDuplicateTemplateName(trimmedName, allTemplates, editingTemplateId)) {
+      const dupMsg = 'Szablon o takiej nazwie już istnieje. Wybierz inną nazwę.';
+      setEditNameError(dupMsg);
+      notify(dupMsg, 'info');
       return;
     }
 
-    const tStruct = selectedTemplate.structure;
-    const newYearKey = 'y_' + targetYear.trim().replace(/[\/\s-]/g, '_');
+    const customTags = sanitizeCustomTags(editTagsInput.split(','));
+    let nextSelected: SchoolStructureTemplate | null = null;
 
-    // 1. School Info & Bell hours
-    const finalSchool = applyOptions.schoolInfo && tStruct.school
-      ? { ...tStruct.school }
-      : { ...currentAppState.school };
-
-    const finalTimeslots = applyOptions.schoolInfo && tStruct.timeslots && tStruct.timeslots.length > 0
-      ? JSON.parse(JSON.stringify(tStruct.timeslots))
-      : JSON.parse(JSON.stringify(currentAppState.timeslots));
-
-    const finalHours = applyOptions.schoolInfo && tStruct.hours && tStruct.hours.length > 0
-      ? [...tStruct.hours]
-      : [...currentAppState.hours];
-
-    // 2. Infrastructure
-    const finalBuildings = applyOptions.infrastructure && tStruct.buildings
-      ? JSON.parse(JSON.stringify(tStruct.buildings))
-      : JSON.parse(JSON.stringify(currentAppState.buildings));
-
-    const finalFloors = applyOptions.infrastructure && tStruct.floors
-      ? JSON.parse(JSON.stringify(tStruct.floors))
-      : JSON.parse(JSON.stringify(currentAppState.floors));
-
-    const finalRooms: ClassRoom[] = applyOptions.infrastructure && tStruct.rooms
-      ? JSON.parse(JSON.stringify(tStruct.rooms))
-      : JSON.parse(JSON.stringify(currentAppState.planLekcji.rooms));
-
-    // 3. Subjects & Teachers
-    const finalSubjects = applyOptions.subjects && tStruct.subjects
-      ? JSON.parse(JSON.stringify(tStruct.subjects))
-      : JSON.parse(JSON.stringify(currentAppState.subjects));
-
-    const finalTeachers = applyOptions.teachers && tStruct.teachers
-      ? JSON.parse(JSON.stringify(tStruct.teachers))
-      : JSON.parse(JSON.stringify(currentAppState.teachers));
-
-    const finalSupportStaff = applyOptions.teachers && tStruct.supportStaff
-      ? JSON.parse(JSON.stringify(tStruct.supportStaff))
-      : JSON.parse(JSON.stringify(currentAppState.supportStaff || []));
-
-    // 4. Classes (Promote or 1:1)
-    let finalClasses: Class[] = [];
-    if (applyOptions.classes && tStruct.classes) {
-      const sourceClasses: Class[] = JSON.parse(JSON.stringify(tStruct.classes));
-      if (applyMode === 'promote') {
-        sourceClasses.forEach(cl => {
-          const match = cl.name.match(/^(\d+)(.*)$/) || cl.name.match(/^(Klasa\s+)(\d+)(.*)$/i);
-          if (match) {
-            let prefix = "";
-            let numStr = "";
-            let suffix = "";
-            if (match.length === 3) {
-              numStr = match[1];
-              suffix = match[2];
-            } else if (match.length === 4) {
-              prefix = match[1];
-              numStr = match[2];
-              suffix = match[3];
-            }
-            const currentLevel = parseInt(numStr);
-            const nextLevel = currentLevel + 1;
-
-            // Maximum grade detection
-            let maxGrade = 8;
-            sourceClasses.forEach(c => {
-              const m = c.name.match(/^(\d+)/);
-              if (m) {
-                const lvl = parseInt(m[1]);
-                if (lvl > maxGrade) maxGrade = lvl;
-              }
-            });
-
-            if (nextLevel <= maxGrade) {
-              finalClasses.push({
-                ...cl,
-                name: `${prefix}${nextLevel}${suffix}`,
-                abbr: `${prefix}${nextLevel}${suffix}`
-              });
-            }
-          } else {
-            finalClasses.push(cl);
-          }
-        });
-
-        // Add newly incoming grade 1 classes based on original grade 1 structure
-        sourceClasses.forEach(cl => {
-          const match = cl.name.match(/^1(.*)$/);
-          if (match) {
-            const suffix = match[1];
-            const exists = finalClasses.some(nc => nc.name === `1${suffix}`);
-            if (!exists) {
-              finalClasses.push({
-                id: `cl_${uid()}`,
-                name: `1${suffix}`,
-                color: cl.color,
-                groupIds: [],
-                group: cl.group,
-                year: cl.year,
-                students: cl.students,
-                abbr: `1${suffix}`,
-                baseClass: cl.baseClass
-              });
-            }
-          }
-        });
-      } else {
-        finalClasses = sourceClasses;
-      }
-    } else {
-      finalClasses = JSON.parse(JSON.stringify(currentAppState.classes));
-    }
-
-    const finalGroups = applyOptions.classes && tStruct.schoolGroups
-      ? JSON.parse(JSON.stringify(tStruct.schoolGroups))
-      : JSON.parse(JSON.stringify(currentAppState.planLekcji.schoolGroups || []));
-
-    // 5. Homerooms & Assignments
-    const finalHomerooms = applyOptions.homerooms && tStruct.homerooms
-      ? JSON.parse(JSON.stringify(tStruct.homerooms))
-      : (applyOptions.homerooms ? {} : JSON.parse(JSON.stringify(currentAppState.homerooms || {})));
-
-    let finalAssignments: Assignment[] = [];
-    if (applyOptions.assignments && tStruct.assignments) {
-      const activeClassIds = new Set(finalClasses.map(c => c.id));
-      const activeTeacherIds = new Set(finalTeachers.map((t: Teacher) => t.id));
-      const activeSubjectIds = new Set(finalSubjects.map((s: Subject) => s.id));
-
-      finalAssignments = (tStruct.assignments as Assignment[]).filter(asg => {
-        return activeClassIds.has(asg.classId) &&
-          (asg.teacherId === null || activeTeacherIds.has(asg.teacherId)) &&
-          activeSubjectIds.has(asg.subjectId);
-      });
-    } else if (!applyOptions.assignments) {
-      finalAssignments = JSON.parse(JSON.stringify(currentAppState.planLekcji.assignments || []));
-    }
-
-    // 6. Duties
-    let finalDyzury = { ...currentAppState.dyzury };
-    if (applyOptions.dutySpots && tStruct.dutySpots) {
-      finalDyzury = {
-        miejsca: JSON.parse(JSON.stringify(tStruct.dutySpots)),
-        przerwy: tStruct.dutyBreaks ? JSON.parse(JSON.stringify(tStruct.dutyBreaks)) : currentAppState.dyzury.przerwy,
-        settings: tStruct.dutySettings ? JSON.parse(JSON.stringify(tStruct.dutySettings)) : currentAppState.dyzury.settings,
-        harmonogram: {}
+    const updated = userTemplates.map((t) => {
+      if (t.id !== editingTemplateId) return t;
+      const computedTags = computeTemplateTags(t.structure, t.schoolType);
+      const nextTags =
+        customTags.length > 0 ? Array.from(new Set([...computedTags, ...customTags])) : computedTags;
+      const nextTpl: SchoolStructureTemplate = {
+        ...t,
+        name: trimmedName,
+        ...(editDesc.trim() ? { description: editDesc.trim() } : { description: undefined }),
+        ...(customTags.length > 0 ? { customTags } : { customTags: undefined }),
+        tags: nextTags,
+        stats: computeTemplateStats(t.structure),
       };
-    }
+      nextSelected = nextTpl;
+      return nextTpl;
+    });
 
-    const newAppState: AppState = {
-      yearKey: newYearKey,
-      yearLabel: targetYear.trim(),
-      hours: finalHours,
-      timeslots: finalTimeslots,
-      school: finalSchool,
-      buildings: finalBuildings,
-      floors: finalFloors,
-      classes: finalClasses,
-      teachers: finalTeachers,
-      supportStaff: finalSupportStaff,
-      subjects: finalSubjects,
-      homerooms: finalHomerooms,
-      planLekcji: {
-        meta: {
-          schoolName: finalSchool.name,
-          year: targetYear.trim(),
-          modifiedAt: new Date().toISOString()
-        },
-        hours: finalTimeslots,
-        classes: finalClasses,
-        teachers: finalTeachers,
-        rooms: finalRooms,
-        subjects: finalSubjects,
-        schoolGroups: finalGroups,
-        assignments: finalAssignments,
-        lessons: clearLessons ? {} : JSON.parse(JSON.stringify(currentAppState.planLekcji.lessons || {})),
-        specialStudents: applyOptions.classes && tStruct.specialStudents ? JSON.parse(JSON.stringify(tStruct.specialStudents)) : [],
-        specialAssignments: [],
-        specialLessons: {},
-        specialAbsences: {}
-      },
-      dyzury: finalDyzury
+    const saved = await persistUserTemplates(updated, 'Błąd zapisu metadanych szablonu.');
+    if (!saved) return;
+
+    if (nextSelected && selectedTemplate?.id === editingTemplateId) {
+      setSelectedTemplate(nextSelected);
+    }
+    setEditingTemplateId(null);
+    setEditNameError(null);
+    notify(`Zaktualizowano metadane szablonu „${trimmedName}”.`, 'success');
+  };
+
+  // --- DUPLICATE TEMPLATE ---
+  const handleDuplicateTemplate = async (template: SchoolStructureTemplate) => {
+    const uniqueName = generateUniqueTemplateName(template.name, allTemplates, 'kopia');
+    const clonedStructure: SchoolStructureTemplate['structure'] = JSON.parse(
+      JSON.stringify(template.structure || {})
+    );
+    const contents = resolveTemplateContents(template);
+    const customTags = sanitizeCustomTags(template.customTags);
+    const computedTags = computeTemplateTags(clonedStructure, template.schoolType);
+    const tags = customTags.length > 0 ? Array.from(new Set([...computedTags, ...customTags])) : computedTags;
+
+    const duplicated: SchoolStructureTemplate = {
+      ...template,
+      id: `tpl_usr_${uid()}`,
+      name: uniqueName,
+      createdAt: new Date().toISOString(),
+      isBuiltIn: false,
+      schemaVersion: 2,
+      contents,
+      tags,
+      ...(customTags.length > 0 ? { customTags } : {}),
+      stats: computeTemplateStats(clonedStructure),
+      structure: clonedStructure,
     };
 
-    onApplyTemplate(newAppState, targetYear.trim(), selectedTemplate.name);
-    notify(`Zastosowano szablon „${selectedTemplate.name}” dla roku ${targetYear.trim()}!`, 'success');
+    const updated = [duplicated, ...userTemplates];
+    const saved = await persistUserTemplates(updated, 'Błąd zapisu kopii szablonu.');
+    if (!saved) return;
+
+    setSelectedTemplate(duplicated);
+    setActiveTab('browse');
+    notify(`Utworzono kopię szablonu: „${duplicated.name}”.`, 'success');
+  };
+
+  // --- OVERWRITE EXISTING TEMPLATE WITH CURRENT STRUCTURE ---
+  const handleRequestOverwriteTemplate = (template: SchoolStructureTemplate) => {
+    if (template.isBuiltIn) return;
+    setOverwriteKeepExistingScope(true);
+    setOverwriteAnonymizeTeachers(false);
+    setPendingOverwriteTemplate(template);
+  };
+
+  const handleConfirmOverwriteTemplate = async () => {
+    if (!pendingOverwriteTemplate) return;
+    const target = pendingOverwriteTemplate;
+    const targetContents: Required<SchoolStructureTemplateContents> = overwriteKeepExistingScope
+      ? resolveTemplateContents(target)
+      : { ...DEFAULT_TEMPLATE_OPTIONS };
+
+    const structure = buildTemplateStructureFromSelection(
+      currentAppSourceStructure,
+      targetContents,
+      buildFullSelectedItemIds(currentAppSourceStructure),
+      { anonymizeTeachers: overwriteAnonymizeTeachers }
+    );
+    const customTags = sanitizeCustomTags(target.customTags);
+    const computedTags = computeTemplateTags(structure, target.schoolType);
+    const tags = customTags.length > 0 ? Array.from(new Set([...computedTags, ...customTags])) : computedTags;
+
+    let updatedTarget: SchoolStructureTemplate | null = null;
+    const updated = userTemplates.map((t) => {
+      if (t.id !== target.id) return t;
+      updatedTarget = {
+        ...t,
+        sourceYear: currentAppState.yearLabel || 'Bieżący',
+        schemaVersion: 2,
+        contents: targetContents,
+        tags,
+        stats: computeTemplateStats(structure),
+        structure,
+      };
+      return updatedTarget;
+    });
+
+    const saved = await persistUserTemplates(updated, 'Błąd aktualizacji szablonu.');
+    if (!saved) return;
+
+    if (updatedTarget && selectedTemplate?.id === target.id) {
+      setSelectedTemplate(updatedTarget);
+      setPreviewSelectedIds(buildFullSelectedItemIds((updatedTarget as SchoolStructureTemplate).structure));
+    }
+    setPendingOverwriteTemplate(null);
+    notify(`Zaktualizowano szablon „${target.name}” bieżącą strukturą szkoły.`, 'success');
+  };
+
+  // --- DELETE TEMPLATE ---
+  const handleRequestDeleteTemplate = (template: SchoolStructureTemplate) => {
+    if (template.isBuiltIn) return;
+    setPendingDeleteTemplate(template);
+  };
+
+  const handleConfirmDeleteTemplate = async () => {
+    if (!pendingDeleteTemplate) return;
+    const target = pendingDeleteTemplate;
+    const updated = userTemplates.filter((t) => t.id !== target.id);
+    const saved = await persistUserTemplates(updated, 'Błąd usuwania szablonu z pamięci.');
+    if (!saved) return;
+
+    if (selectedTemplate?.id === target.id) {
+      setSelectedTemplate(null);
+      if (activeTab === 'preview') {
+        setActiveTab('browse');
+      }
+    }
+    setPendingDeleteTemplate(null);
+    notify(`Usunięto szablon: ${target.name}`, 'info');
+  };
+
+  // --- APPLY / PREVIEW SELECTION HELPERS ---
+  const handleToggleBrowseApplyOption = (key: TemplateSectionKey, checked: boolean) => {
+    setApplyOptions((prev) => ({ ...prev, [key]: checked }));
+    if (!selectedTemplate) return;
+    const idField = SECTION_TO_ID_FIELD[key];
+    if (!idField) return;
+    const full = buildFullSelectedItemIds(selectedTemplate.structure);
+    setPreviewSelectedIds((prev) => ({
+      ...prev,
+      [idField]: checked ? full[idField] : [],
+    }));
+  };
+
+  const handlePreviewChangeSelectedIds = (nextIds: TemplateSelectedItemIds) => {
+    setPreviewSelectedIds(nextIds);
+    if (!selectedTemplate || !selectedTemplateContents) return;
+    const full = buildFullSelectedItemIds(selectedTemplate.structure);
+    setApplyOptions((prev) => {
+      const next = { ...prev };
+      (Object.keys(SECTION_TO_ID_FIELD) as TemplateSectionKey[]).forEach((sectionKey) => {
+        if (!selectedTemplateContents[sectionKey]) return;
+        const field = SECTION_TO_ID_FIELD[sectionKey]!;
+        const total = full[field].length;
+        if (total === 0) return;
+        next[sectionKey] = nextIds[field].length > 0;
+      });
+      return next;
+    });
+  };
+
+  const handleResolvePreviewMissingDependencies = () => {
+    if (!selectedTemplate) return;
+    const resolved = resolveMissingAssignmentDependencies(
+      selectedTemplate.structure,
+      applyOptions,
+      previewSelectedIds
+    );
+    setApplyOptions(resolved.contents as Required<SchoolStructureTemplateContents>);
+    setPreviewSelectedIds(resolved.selectedIds);
+    notify('Dołączono brakujące powiązane elementy do wdrożenia.', 'info');
+  };
+
+  // --- PREPARE & CONFIRM APPLY TEMPLATE TO APP STATE ---
+  const handlePrepareApply = () => {
+    if (!selectedTemplate) return;
+
+    const yearCheck = validateTargetYear(targetYear, { archive, schedData });
+    if (!yearCheck.isValid) {
+      const msg = yearCheck.error || 'Wpisz prawidłowy docelowy rok szkolny (np. 2027/2028)!';
+      setYearValidationError(msg);
+      notify(msg, 'info');
+      return;
+    }
+
+    setYearValidationError(null);
+    const filteredTemplate = filterTemplateForPreviewApply(
+      selectedTemplate,
+      applyOptions,
+      previewSelectedIds
+    );
+    const built = buildAppStateFromTemplate(filteredTemplate, currentAppState, {
+      targetYear: yearCheck.normalizedYear,
+      applyMode,
+      maxGrade: applyMaxGrade,
+      applyOptions,
+      copyPreviousAssignments,
+      clearLessons: willPromoteClasses ? true : clearLessons,
+      currentSchedData: schedData,
+      archive,
+    });
+
+    setPendingApplyConfirm(built);
+  };
+
+  const handleConfirmApply = () => {
+    if (!selectedTemplate || !pendingApplyConfirm) return;
+    const { newAppState, nextSchedData, report } = pendingApplyConfirm;
+
+    onApplyTemplate(newAppState, report.yearValidation.normalizedYear, selectedTemplate.name, nextSchedData);
+    const skippedList = report.promotionSummary?.skippedClasses || [];
+    const skippedNote =
+      skippedList.length > 0 ? ` (Pominięte przy awansie: ${skippedList.join(', ')})` : '';
+    notify(
+      `Zastosowano szablon „${selectedTemplate.name}” dla roku ${report.yearValidation.normalizedYear}!${skippedNote}`,
+      'success'
+    );
+    setPendingApplyConfirm(null);
     onClose();
   };
 
-  // --- EXPORT TEMPLATE TO JSON FILE ---
-  const handleExportTemplate = (template: SchoolStructureTemplate) => {
-    const jsonStr = JSON.stringify(template, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
+  // --- EXPORT TEMPLATE TO JSON FILE (WITH RODO & OPTIONAL ENCRYPTION) ---
+  const downloadTemplatePayload = (template: SchoolStructureTemplate, encryptedContent?: string) => {
+    const contentStr = encryptedContent ?? JSON.stringify(template, null, 2);
+    const blob = new Blob([contentStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeName = template.name.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_');
-    a.download = `szablon_struktury_${safeName}.json`;
+    const safeName = template.name.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_') || 'szablon';
+    a.download = encryptedContent
+      ? `szablon_struktury_${safeName}-secured.json`
+      : `szablon_struktury_${safeName}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    notify(`Wyeksportowano szablon do pliku JSON`, 'info');
   };
 
-  // --- IMPORT TEMPLATE FROM JSON FILE ---
+  const handleExportTemplate = (template: SchoolStructureTemplate) => {
+    if (hasTemplatePersonalSpecialStudents(template)) {
+      setConfirmSpeExportRodo(false);
+      setPendingSpeExportTemplate(template);
+      return;
+    }
+    setPendingPasswordExportTemplate(template);
+  };
+
+  const handleExportPlaintextTemplate = () => {
+    if (!pendingPasswordExportTemplate) return;
+    downloadTemplatePayload(pendingPasswordExportTemplate);
+    notify('Wyeksportowano szablon struktury do pliku JSON (nieszyfrowany).', 'info');
+    setPendingPasswordExportTemplate(null);
+  };
+
+  const handleExportEncryptedTemplate = async (password: string) => {
+    if (!pendingPasswordExportTemplate) return;
+    try {
+      const jsonStr = JSON.stringify(pendingPasswordExportTemplate, null, 2);
+      const encrypted = await encryptText(jsonStr, password);
+      downloadTemplatePayload(pendingPasswordExportTemplate, encrypted);
+      notify('Wyeksportowano zaszyfrowany szablon struktury (AES-256 GCM).', 'success');
+      setPendingPasswordExportTemplate(null);
+    } catch (err) {
+      console.error('Błąd szyfrowania szablonu:', err);
+      notify('Nie udało się zaszyfrować pliku szablonu.', 'info');
+    }
+  };
+
+  // --- IMPORT TEMPLATE FROM JSON FILE (SUPPORTS ENCRYPTED BACKUPS) ---
+  const finalizeTemplateImport = async (rawDecodedContent: unknown): Promise<boolean> => {
+    const validation = validateTemplate(rawDecodedContent);
+
+    if (!validation.isValid || !validation.data) {
+      const reason =
+        validation.errors[0] || 'Wybrany plik nie jest prawidłowym szablonem struktury SalePlan Pro.';
+      console.warn('Odrzucono importowany szablon struktury:', validation.errors);
+      setImportError(reason);
+      notify(reason, 'info');
+      return false;
+    }
+
+    const baseImportedName = validation.data.name.includes('(Zaimportowany)')
+      ? validation.data.name
+      : `${validation.data.name} (Zaimportowany)`;
+    const finalName = isDuplicateTemplateName(baseImportedName, allTemplates)
+      ? generateUniqueTemplateName(baseImportedName, allTemplates, 'kopia')
+      : baseImportedName;
+
+    const importedTemplate: SchoolStructureTemplate = {
+      ...validation.data,
+      id: `tpl_usr_imp_${uid()}`,
+      isBuiltIn: false,
+      createdAt: new Date().toISOString(),
+      name: finalName,
+    };
+
+    const updated = [importedTemplate, ...userTemplates];
+    const saved = await persistUserTemplates(updated, 'Błąd zapisu zaimportowanego szablonu.');
+    if (!saved) return false;
+
+    setActiveTab('browse');
+    setSelectedTemplate(importedTemplate);
+    notify(`Zaimportowano szablon: „${importedTemplate.name}”!`, 'success');
+    return true;
+  };
+
   const handleImportTemplate = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
+    setImportError(null);
+
+    if (file.size > MAX_TEMPLATE_FILE_SIZE_BYTES) {
+      const errMsg = 'Wybrany plik przekracza maksymalny dopuszczalny rozmiar szablonu (5 MB).';
+      console.warn(errMsg, { fileName: file.name, size: file.size });
+      setImportError(errMsg);
+      notify(errMsg, 'info');
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = async (evt) => {
       try {
-        const rawContent = evt.target?.result as string;
-        const parsed = JSON.parse(rawContent);
-
-        if (!parsed.structure || !parsed.name) {
-          alert('Wybrany plik nie jest prawidłowym plikiem szablonu struktury szkoły SalePlan Pro.');
+        const rawContent = evt.target?.result;
+        if (typeof rawContent === 'string' && isEncryptedBackup(rawContent)) {
+          setImportPasswordError('');
+          setPendingEncryptedImport({ fileName: file.name, rawContent });
           return;
         }
-
-        const importedTemplate: SchoolStructureTemplate = {
-          ...parsed,
-          id: `tpl_usr_imp_${uid()}`,
-          isBuiltIn: false,
-          createdAt: new Date().toISOString(),
-          name: parsed.name.includes('(Zaimportowany)') ? parsed.name : `${parsed.name} (Zaimportowany)`
-        };
-
-        const updated = [importedTemplate, ...userTemplates];
-        setUserTemplates(updated);
-        await setStorageItem(STORAGE_KEYS.STRUCTURE_TEMPLATES, updated);
-
-        setSelectedTemplate(importedTemplate);
-        notify(`Zaimportowano szablon: „${importedTemplate.name}”!`, 'success');
+        await finalizeTemplateImport(rawContent);
       } catch (err) {
-        alert('Błąd podczas odczytu pliku JSON szablonu: ' + String(err));
+        const errMsg = 'Błąd podczas odczytu pliku JSON szablonu.';
+        console.error(errMsg, err);
+        setImportError(errMsg);
+        notify(errMsg, 'info');
       }
     };
     reader.readAsText(file);
   };
 
+  const handleDecryptAndImportTemplate = async (password: string) => {
+    if (!pendingEncryptedImport) return;
+    try {
+      const decrypted = await decryptText(pendingEncryptedImport.rawContent, password);
+      const byteLength = new TextEncoder().encode(decrypted).length;
+      if (byteLength > MAX_TEMPLATE_FILE_SIZE_BYTES) {
+        setImportPasswordError('Odszyfrowany szablon przekracza maksymalny rozmiar 5 MB.');
+        return;
+      }
+      setPendingEncryptedImport(null);
+      setImportPasswordError('');
+      await finalizeTemplateImport(decrypted);
+    } catch {
+      setImportPasswordError('Nieprawidłowe hasło lub uszkodzony plik zaszyfrowanego szablonu.');
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
+    <>
     <div className={`fixed inset-0 ${Z_INDEX_CLASSES.MODAL} bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-hidden animate-fade-in`}>
       <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-5xl w-full h-[90vh] flex flex-col overflow-hidden">
         
@@ -895,11 +989,11 @@ export default function StructureTemplatesModal({
 
         {/* MODAL TABS BAR */}
         <div className="flex items-center justify-between px-6 bg-slate-100/80 border-b border-slate-200 shrink-0 text-xs font-bold">
-          <div className="flex gap-1 py-2">
+          <div className="flex gap-1 py-2 overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveTab('browse')}
-              className={`px-4 py-2 rounded-xl transition flex items-center gap-2 cursor-pointer ${
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-2 cursor-pointer shrink-0 ${
                 activeTab === 'browse'
                   ? 'bg-white text-blue-700 shadow-xs border border-slate-200'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
@@ -911,11 +1005,37 @@ export default function StructureTemplatesModal({
 
             <button
               type="button"
+              disabled={!selectedTemplate}
+              onClick={() => {
+                if (selectedTemplate) {
+                  setActiveTab('preview');
+                }
+              }}
+              title={
+                selectedTemplate
+                  ? 'Podgląd zawartości szablonu w tabeli i dobór elementów'
+                  : 'Najpierw wybierz szablon z listy'
+              }
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-2 shrink-0 ${
+                !selectedTemplate
+                  ? 'text-slate-400 cursor-not-allowed opacity-60'
+                  : activeTab === 'preview'
+                    ? 'bg-white text-indigo-700 shadow-xs border border-slate-200 cursor-pointer'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 cursor-pointer'
+              }`}
+            >
+              <Table2 size={14} className={activeTab === 'preview' ? 'text-indigo-600' : 'text-slate-400'} />
+              Podgląd zawartości
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setSaveName(`Szablon struktury – ${currentAppState.school?.short || currentAppState.school?.name || 'Szkoła'} (${currentAppState.yearLabel || 'Bieżący'})`);
+                setSaveNameError(null);
                 setActiveTab('save');
               }}
-              className={`px-4 py-2 rounded-xl transition flex items-center gap-2 cursor-pointer ${
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-2 cursor-pointer shrink-0 ${
                 activeTab === 'save'
                   ? 'bg-white text-blue-700 shadow-xs border border-slate-200'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
@@ -938,6 +1058,40 @@ export default function StructureTemplatesModal({
             </label>
           </div>
         </div>
+
+        {importError && (
+          <div className="mx-6 mt-3 px-4 py-2.5 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between gap-2 text-xs text-red-700 font-semibold shrink-0" role="alert">
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 text-red-600" />
+              {importError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setImportError(null)}
+              className="text-red-500 hover:text-red-700 p-0.5 cursor-pointer"
+              aria-label="Zamknij komunikat błędu"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {storageError && (
+          <div className="mx-6 mt-3 px-4 py-2.5 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between gap-2 text-xs text-red-700 font-semibold shrink-0" role="alert">
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 text-red-600" />
+              {storageError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setStorageError(null)}
+              className="text-red-500 hover:text-red-700 p-0.5 cursor-pointer"
+              aria-label="Zamknij komunikat błędu zapisu"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
 
         {/* MODAL BODY */}
         <div className="flex-1 overflow-hidden flex flex-col md:flex-row min-h-0">
@@ -1030,13 +1184,13 @@ export default function StructureTemplatesModal({
                         {/* Quick Stats Pill Grid */}
                         <div className="grid grid-cols-3 gap-1 mt-2.5 pt-2 border-t border-slate-100 text-[10px] font-bold text-slate-600">
                           <span className="flex items-center gap-1">
-                            <Users size={11} className="text-blue-500" /> {template.stats.classesCount} klas
+                            <Users size={11} className="text-blue-500" /> {template.stats?.classesCount ?? template.structure.classes?.length ?? 0} klas
                           </span>
                           <span className="flex items-center gap-1">
-                            <GraduationCap size={11} className="text-amber-500" /> {template.stats.teachersCount} naucz.
+                            <GraduationCap size={11} className="text-amber-500" /> {template.stats?.teachersCount ?? template.structure.teachers?.length ?? 0} naucz.
                           </span>
                           <span className="flex items-center gap-1">
-                            <Landmark size={11} className="text-emerald-500" /> {template.stats.roomsCount} sal
+                            <Landmark size={11} className="text-emerald-500" /> {template.stats?.roomsCount ?? template.structure.rooms?.length ?? 0} sal
                           </span>
                         </div>
                       </div>
@@ -1060,8 +1214,8 @@ export default function StructureTemplatesModal({
                     {/* Template Card Details */}
                     <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4.5 space-y-3">
                       <div className="flex justify-between items-start gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className={`text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${
                               selectedTemplate.isBuiltIn ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
                             }`}>
@@ -1071,13 +1225,57 @@ export default function StructureTemplatesModal({
                               Źródło: {selectedTemplate.sourceYear || 'Baza szkoły'}
                             </span>
                           </div>
-                          <h3 className="text-base font-black text-slate-900 mt-1">
+                          <h3 className="text-base font-black text-slate-900 mt-1 break-words">
                             {selectedTemplate.name}
                           </h3>
                         </div>
 
                         {/* Actions */}
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('preview')}
+                            className="p-1.5 text-indigo-700 hover:text-indigo-900 bg-white hover:bg-indigo-50 border border-indigo-200 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer flex items-center gap-1"
+                            title="Podgląd tabeli zawartości i wybór pojedynczych elementów"
+                          >
+                            <Table2 size={13} />
+                            <span className="text-[10px]">Podgląd</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateTemplate(selectedTemplate)}
+                            className="p-1.5 text-slate-600 hover:text-emerald-700 bg-white hover:bg-emerald-50 border border-slate-200 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer flex items-center gap-1"
+                            title="Duplikuj ten szablon"
+                          >
+                            <Copy size={13} />
+                            <span className="text-[10px]">Duplikuj</span>
+                          </button>
+
+                          {!selectedTemplate.isBuiltIn && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditTemplate(selectedTemplate)}
+                                className="p-1.5 text-slate-600 hover:text-amber-700 bg-white hover:bg-amber-50 border border-slate-200 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer flex items-center gap-1"
+                                title="Edytuj nazwę, opis i tagi szablonu"
+                              >
+                                <Edit3 size={13} />
+                                <span className="text-[10px]">Edytuj</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRequestOverwriteTemplate(selectedTemplate)}
+                                className="p-1.5 text-slate-600 hover:text-indigo-700 bg-white hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer flex items-center gap-1"
+                                title="Zaktualizuj ten szablon bieżącą strukturą szkoły"
+                              >
+                                <RefreshCw size={13} />
+                                <span className="text-[10px]">Zaktualizuj ten szablon bieżącą strukturą</span>
+                              </button>
+                            </>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleExportTemplate(selectedTemplate)}
@@ -1091,9 +1289,10 @@ export default function StructureTemplatesModal({
                           {!selectedTemplate.isBuiltIn && (
                             <button
                               type="button"
-                              onClick={() => handleDeleteTemplate(selectedTemplate.id, selectedTemplate.name)}
+                              onClick={() => handleRequestDeleteTemplate(selectedTemplate)}
                               className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
                               title="Usuń ten szablon"
+                              aria-label="Usuń ten szablon"
                             >
                               <Trash2 size={14} />
                             </button>
@@ -1107,23 +1306,131 @@ export default function StructureTemplatesModal({
                         </p>
                       )}
 
+                      {hasTemplatePersonalSpecialStudents(selectedTemplate) && (
+                        <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                          <ShieldAlert size={13} className="text-amber-600 shrink-0" />
+                          <span>
+                            Zawiera dane osobowe uczniów SPE ({selectedTemplate.structure.specialStudents?.length || 0}) — chronione RODO
+                          </span>
+                        </div>
+                      )}
+
+                      {selectedTemplate.tags && selectedTemplate.tags.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Tag size={12} className="text-slate-400 shrink-0" />
+                          {selectedTemplate.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {editingTemplateId === selectedTemplate.id && (
+                        <form
+                          onSubmit={handleSaveTemplateEdit}
+                          className="bg-white border border-amber-200 rounded-xl p-3 space-y-2.5 text-left"
+                        >
+                          <div className="text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                            Edycja metadanych szablonu
+                          </div>
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="tpl-edit-name"
+                              className="text-[10px] font-bold text-slate-600 uppercase block"
+                            >
+                              Nazwa szablonu *
+                            </label>
+                            <input
+                              id="tpl-edit-name"
+                              type="text"
+                              value={editName}
+                              onChange={(e) => {
+                                setEditName(e.target.value);
+                                if (editNameError) setEditNameError(null);
+                              }}
+                              className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:border-amber-500 outline-none"
+                            />
+                            {editNameError && (
+                              <p className="text-[11px] font-semibold text-red-600" role="alert">
+                                {editNameError}
+                              </p>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="tpl-edit-desc"
+                                className="text-[10px] font-bold text-slate-600 uppercase block"
+                              >
+                                Opis
+                              </label>
+                              <input
+                                id="tpl-edit-desc"
+                                type="text"
+                                value={editDesc}
+                                onChange={(e) => setEditDesc(e.target.value)}
+                                className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-900 focus:border-amber-500 outline-none"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="tpl-edit-tags"
+                                className="text-[10px] font-bold text-slate-600 uppercase block"
+                              >
+                                Tagi własne (po przecinku)
+                              </label>
+                              <input
+                                id="tpl-edit-tags"
+                                type="text"
+                                value={editTagsInput}
+                                onChange={(e) => setEditTagsInput(e.target.value)}
+                                placeholder="np. profilowany, dwuzmianowy"
+                                className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-900 focus:border-amber-500 outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTemplateId(null);
+                                setEditNameError(null);
+                              }}
+                              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] rounded-lg cursor-pointer"
+                            >
+                              Anuluj
+                            </button>
+                            <button
+                              type="submit"
+                              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] rounded-lg cursor-pointer"
+                            >
+                              Zapisz zmiany
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
                       {/* Full Stats Matrix */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 text-center text-xs">
                         <div className="bg-white border border-slate-200/80 p-2 rounded-xl">
                           <span className="text-[9px] text-slate-400 font-bold block uppercase">Oddziały</span>
-                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats.classesCount}</span>
+                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats?.classesCount ?? selectedTemplate.structure.classes?.length ?? 0}</span>
                         </div>
                         <div className="bg-white border border-slate-200/80 p-2 rounded-xl">
                           <span className="text-[9px] text-slate-400 font-bold block uppercase">Nauczyciele</span>
-                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats.teachersCount}</span>
+                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats?.teachersCount ?? selectedTemplate.structure.teachers?.length ?? 0}</span>
                         </div>
                         <div className="bg-white border border-slate-200/80 p-2 rounded-xl">
                           <span className="text-[9px] text-slate-400 font-bold block uppercase">Sale i Gabinety</span>
-                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats.roomsCount}</span>
+                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats?.roomsCount ?? selectedTemplate.structure.rooms?.length ?? 0}</span>
                         </div>
                         <div className="bg-white border border-slate-200/80 p-2 rounded-xl">
                           <span className="text-[9px] text-slate-400 font-bold block uppercase">Przedmioty</span>
-                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats.subjectsCount}</span>
+                          <span className="text-sm font-black text-slate-800">{selectedTemplate.stats?.subjectsCount ?? selectedTemplate.structure.subjects?.length ?? 0}</span>
                         </div>
                       </div>
                     </div>
@@ -1140,16 +1447,31 @@ export default function StructureTemplatesModal({
                       {/* Year input & Class Promotion mode */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
                         <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                          <label
+                            htmlFor="tpl-target-year-input"
+                            className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block"
+                          >
                             Docelowy rok szkolny *
                           </label>
-                          <input 
-                            type="text" 
+                          <input
+                            id="tpl-target-year-input"
+                            ref={targetYearInputRef}
+                            type="text"
                             value={targetYear}
-                            onChange={(e) => setTargetYear(e.target.value)}
+                            onChange={(e) => {
+                              setTargetYear(e.target.value);
+                              if (yearValidationError) setYearValidationError(null);
+                            }}
                             placeholder="np. 2027/2028"
-                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:border-indigo-500 outline-none"
+                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold text-slate-900 focus:border-indigo-500 outline-none ${
+                              yearValidationError ? 'border-red-400 ring-1 ring-red-400' : 'border-slate-200'
+                            }`}
                           />
+                          {yearValidationError && (
+                            <p className="text-[10px] font-semibold text-red-600 mt-1" role="alert">
+                              {yearValidationError}
+                            </p>
+                          )}
                         </div>
 
                         <div className="space-y-1">
@@ -1167,103 +1489,133 @@ export default function StructureTemplatesModal({
                         </div>
                       </div>
 
+                      {selectedTemplateContents?.classes && applyOptions.classes && applyMode === 'promote' && (
+                        <div className="bg-white border border-indigo-200/80 rounded-xl p-3 space-y-2.5 text-left">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="tpl-max-grade-input"
+                                className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block"
+                              >
+                                Najwyższa klasa w szkole
+                              </label>
+                              <input
+                                id="tpl-max-grade-input"
+                                type="number"
+                                min={1}
+                                max={12}
+                                value={applyMaxGrade}
+                                onChange={(e) => {
+                                  const val = parseInt(e.target.value, 10);
+                                  if (Number.isFinite(val) && val >= 1 && val <= 12) {
+                                    setApplyMaxGrade(val);
+                                  }
+                                }}
+                                className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:border-indigo-500 outline-none"
+                              />
+                            </div>
+
+                            {selectedTemplateContents?.assignments && applyOptions.assignments && (
+                              <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700 pt-4 sm:pt-3">
+                                <input
+                                  type="checkbox"
+                                  checked={copyPreviousAssignments}
+                                  onChange={(e) => setCopyPreviousAssignments(e.target.checked)}
+                                  className="rounded border-slate-300 text-indigo-600"
+                                />
+                                <span>Kopiuj przydziały z poprzedniego rocznika</span>
+                              </label>
+                            )}
+                          </div>
+
+                          {applyPromotionPreview && (
+                            <div className="text-[11px] space-y-1 pt-1 border-t border-slate-100 text-slate-600">
+                              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                                <span>
+                                  Awansują: <strong>{applyPromotionPreview.promoted.length}</strong>
+                                </span>
+                                <span>
+                                  Nowe klasy 1: <strong>{applyPromotionPreview.newFirstGrades.length}</strong>
+                                </span>
+                                {applyPromotionPreview.dropped.length > 0 && (
+                                  <span className="text-rose-700">
+                                    Odpadają ({applyPromotionPreview.dropped.length}):{' '}
+                                    <strong>{applyPromotionPreview.dropped.map(c => c.name).join(', ')}</strong>
+                                  </span>
+                                )}
+                              </div>
+                              {applyPromotionPreview.skipped.length > 0 && (
+                                <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
+                                  Pominięte (nierozpoznany rocznik – pozostają bez zmian):{' '}
+                                  {applyPromotionPreview.skipped.map(c => c.name).join(', ')}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {/* Element Checkboxes */}
                       <div className="space-y-2 pt-1 text-left">
                         <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
                           Elementy struktury do zastosowania:
                         </label>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.schoolInfo} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, schoolInfo: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Dane szkoły i dzwonki</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.infrastructure} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, infrastructure: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Budynki i sale lekcyjne</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.subjects} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, subjects: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Przedmioty szkolne</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.teachers} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, teachers: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Grono Nauczycielskie</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.classes} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, classes: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Klasy i oddziały</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.homerooms} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, homerooms: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Gabinety domowe klas</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.dutySpots} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, dutySpots: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Tereny dyżurów</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2 rounded-lg border border-slate-200">
-                            <input 
-                              type="checkbox" 
-                              checked={applyOptions.assignments} 
-                              onChange={(e) => setApplyOptions(prev => ({ ...prev, assignments: e.target.checked }))}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span className="font-semibold text-slate-800">Ramowe przydziały lekcji</span>
-                          </label>
+                          {TEMPLATE_SECTION_KEYS.map((key) => {
+                            const isAvailable = selectedTemplateContents ? selectedTemplateContents[key] : false;
+                            return (
+                              <label
+                                key={key}
+                                className={`flex items-center gap-2 select-none p-2 rounded-lg border transition ${
+                                  isAvailable
+                                    ? 'cursor-pointer bg-white border-slate-200'
+                                    : 'cursor-not-allowed bg-slate-100 border-slate-200/70 opacity-50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={!isAvailable}
+                                  checked={isAvailable && applyOptions[key]}
+                                  onChange={(e) => handleToggleBrowseApplyOption(key, e.target.checked)}
+                                  className="rounded border-slate-300 text-indigo-600 disabled:opacity-50"
+                                />
+                                <span className={`font-semibold ${isAvailable ? 'text-slate-800' : 'text-slate-400'}`}>
+                                  {TEMPLATE_SECTION_LABELS[key]}
+                                </span>
+                              </label>
+                            );
+                          })}
                         </div>
                       </div>
 
-                      <div className="pt-1">
-                        <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-bold text-slate-700">
-                          <input 
-                            type="checkbox" 
-                            checked={clearLessons} 
+                      <div className="pt-1 space-y-1.5">
+                        <label
+                          className={`flex items-center gap-2 select-none text-xs font-bold ${
+                            willPromoteClasses
+                              ? 'cursor-not-allowed text-slate-500'
+                              : 'cursor-pointer text-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={willPromoteClasses}
+                            checked={willPromoteClasses ? true : clearLessons}
                             onChange={(e) => setClearLessons(e.target.checked)}
-                            className="rounded border-slate-300 text-indigo-600"
+                            className="rounded border-slate-300 text-indigo-600 disabled:opacity-50"
                           />
                           <span>Wyczyść siatkę ułożonych lekcji (przygotuj czysty plan na nowy rok)</span>
                         </label>
+                        {willPromoteClasses && (
+                          <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                            Opcja zachowania dotychczasowej siatki lekcji jest zablokowana podczas awansu klas — siatka lekcji i harmonogram sal na nowy rok zostaną utworzone od zera.
+                          </p>
+                        )}
                       </div>
 
                       {/* Execute Button */}
                       <button
                         type="button"
-                        onClick={handleExecuteApply}
+                        onClick={handlePrepareApply}
                         className="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-black rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer border-none"
                       >
                         <CheckCircle size={16} /> Zastosuj szablon i rozpocznij rok szkolny {targetYear}
@@ -1285,7 +1637,7 @@ export default function StructureTemplatesModal({
 
           {/* TAB 2: SAVE CURRENT STRUCTURE AS TEMPLATE */}
           {activeTab === 'save' && (
-            <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 max-w-3xl mx-auto w-full">
+            <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 max-w-4xl mx-auto w-full">
               <div className="border-b border-slate-200 pb-4">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-100 px-2.5 py-1 rounded-full">
                   Zapis Szablonu
@@ -1294,33 +1646,51 @@ export default function StructureTemplatesModal({
                   💾 Zapisz bieżącą strukturę szkoły jako Szablon
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  Zapisana konfiguracja pozwoli Ci błyskawicznie zainicjalizować kolejny rok szkolny lub założyć nową szkołę o tym samym układzie.
+                  Wybierz kategorie oraz konkretne klasy, nauczycieli, sale, przedmioty i miejsca dyżurów. Niepowiązane odwołania zostaną oczyszczone przy zapisie.
                 </p>
               </div>
 
               <form onSubmit={handleSaveCurrentAsTemplate} className="space-y-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                  <label
+                    htmlFor="tpl-save-name"
+                    className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block"
+                  >
                     Nazwa szablonu *
                   </label>
-                  <input 
-                    type="text" 
+                  <input
+                    id="tpl-save-name"
+                    type="text"
                     required
                     value={saveName}
-                    onChange={(e) => setSaveName(e.target.value)}
+                    onChange={(e) => {
+                      setSaveName(e.target.value);
+                      if (saveNameError) setSaveNameError(null);
+                    }}
                     placeholder="np. Szablon SP 15 – Struktura Bazowa"
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:border-blue-500 outline-none"
+                    className={`w-full px-4 py-2.5 bg-slate-50 border rounded-xl text-xs font-bold text-slate-900 focus:border-blue-500 outline-none ${
+                      saveNameError ? 'border-red-400 ring-1 ring-red-400' : 'border-slate-200'
+                    }`}
                   />
+                  {saveNameError && (
+                    <p className="text-[11px] font-semibold text-red-600" role="alert">
+                      {saveNameError}
+                    </p>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                    <label
+                      htmlFor="tpl-save-school-type"
+                      className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block"
+                    >
                       Typ szkoły
                     </label>
                     <select
+                      id="tpl-save-school-type"
                       value={saveSchoolType}
-                      onChange={(e) => setSaveSchoolType(e.target.value as any)}
+                      onChange={(e) => setSaveSchoolType(e.target.value as 'sp' | 'lo' | 'tech' | 'bs' | 'zsp' | 'custom')}
                       className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:border-blue-500 outline-none"
                     >
                       <option value="sp">🏫 Szkoła Podstawowa</option>
@@ -1333,97 +1703,199 @@ export default function StructureTemplatesModal({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                    <label
+                      htmlFor="tpl-save-desc"
+                      className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block"
+                    >
                       Opis lub notatki (opcjonalnie)
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      id="tpl-save-desc"
+                      type="text"
                       value={saveDesc}
                       onChange={(e) => setSaveDesc(e.target.value)}
-                      placeholder="np. Zawiera ułożone gabinety 1-3, pracownie i pensum"
+                      placeholder="np. Zawiera gabinety 1-3, pracownie i pensum"
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:border-blue-500 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="tpl-save-tags"
+                      className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block"
+                    >
+                      Tagi własne (opcjonalnie)
+                    </label>
+                    <input
+                      id="tpl-save-tags"
+                      type="text"
+                      value={saveTagsInput}
+                      onChange={(e) => setSaveTagsInput(e.target.value)}
+                      placeholder="np. wzorzec, nowy_rok"
                       className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:border-blue-500 outline-none"
                     />
                   </div>
                 </div>
 
-                {/* Scope selection */}
+                {/* Live Dependency Alerts in Save */}
+                {saveDependencyAnalysis.missingForAssignments.totalMissing > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                    <div className="flex items-start gap-2">
+                      <Link2 size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">
+                          Wybrane przydziały wymagają brakujących powiązanych elementów (
+                          {saveDependencyAnalysis.missingForAssignments.totalMissing}):
+                        </p>
+                        <p className="text-[11px] text-amber-800">
+                          {[
+                            saveDependencyAnalysis.missingForAssignments.classLabels.length > 0
+                              ? `Klasy: ${saveDependencyAnalysis.missingForAssignments.classLabels.join(', ')}`
+                              : '',
+                            saveDependencyAnalysis.missingForAssignments.teacherLabels.length > 0
+                              ? `Nauczyciele: ${saveDependencyAnalysis.missingForAssignments.teacherLabels.join(', ')}`
+                              : '',
+                            saveDependencyAnalysis.missingForAssignments.subjectLabels.length > 0
+                              ? `Przedmioty: ${saveDependencyAnalysis.missingForAssignments.subjectLabels.join(', ')}`
+                              : '',
+                            saveDependencyAnalysis.missingForAssignments.roomLabels.length > 0
+                              ? `Sale: ${saveDependencyAnalysis.missingForAssignments.roomLabels.join(', ')}`
+                              : '',
+                            saveDependencyAnalysis.missingForAssignments.schoolGroupLabels.length > 0
+                              ? `Grupy: ${saveDependencyAnalysis.missingForAssignments.schoolGroupLabels.join(', ')}`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleResolveSaveMissingDependencies}
+                      className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      Dołącz brakujące elementy
+                    </button>
+                  </div>
+                )}
+
+                {saveDependencyAnalysis.removalImpacts.length > 0 && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-[11px] text-rose-900 space-y-1">
+                    <p className="font-black flex items-center gap-1.5">
+                      <AlertTriangle size={14} className="text-rose-600 shrink-0" />
+                      Skutki odznaczenia elementów ({saveDependencyAnalysis.removalImpacts.length}):
+                    </p>
+                    <p className="text-rose-700">
+                      Odwołania do odznaczonych elementów zostaną automatycznie wyczyszczone podczas zapisu szablonu:
+                    </p>
+                    <ul className="list-disc pl-5 space-y-0.5 max-h-24 overflow-y-auto">
+                      {saveDependencyAnalysis.removalImpacts.map((imp) => (
+                        <li key={`${imp.category}-${imp.itemId}`}>
+                          <strong>{imp.itemLabel}</strong> → dotyczy: {imp.effects.join(', ')}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Scope selection with per-item expandable checklists */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4.5 space-y-3">
                   <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                    Wybierz dane do uwzględnienia w szablonie:
+                    Wybierz dane i konkretne elementy do uwzględnienia w szablonie:
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.schoolInfo} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, schoolInfo: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
+                  {/* RODO warning when SPE students checkbox is checked */}
+                  {saveOptions.specialStudents && (
+                    <div
+                      role="alert"
+                      className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-900 flex items-start gap-2.5"
+                    >
+                      <ShieldAlert size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <p className="font-black">
+                          Ostrzeżenie RODO: Dołączasz dane osobowe uczniów ze wsparciem (SPE)
+                        </p>
+                        <p className="text-[11px] font-medium leading-relaxed">
+                          Szablon będzie zawierał imiona, nazwiska oraz informacje o potrzebach wsparcia uczniów. Nie udostępniaj takiego szablonu jako wzorca publicznego ani nie eksportuj go bez podstawy prawnej.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Privacy & Teacher Anonymization Box */}
+                  <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-1.5">
+                    <label
+                      htmlFor="tpl-save-anonymize-teachers"
+                      className="flex items-start gap-2.5 cursor-pointer select-none"
+                    >
+                      <input
+                        id="tpl-save-anonymize-teachers"
+                        type="checkbox"
+                        checked={anonymizeTeachers}
+                        onChange={(e) => setAnonymizeTeachers(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600 mt-0.5"
                       />
-                      <span className="font-semibold text-slate-800">Dane szkoły i dzwonki lekcyjne</span>
+                      <div className="space-y-0.5">
+                        <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                          <UserX size={13} className="text-indigo-600 shrink-0" />
+                          Anonimizuj nauczycieli
+                        </span>
+                        <p className="text-[11px] text-slate-500 leading-snug">
+                          Zastępuje imiona i nazwiska identyfikatorami RODO (Nauczyciel 1 / N1…), aktualizując wychowawstwa i wykluczenia dyżurów przy zachowaniu pensum oraz dostępności. Pola chwilowe (zastępstwa, nieaktywność i komentarz) są zawsze usuwane przy zapisie.
+                        </p>
+                      </div>
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.infrastructure} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, infrastructure: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="font-semibold text-slate-800">Budynki, piętra i gabinety ({currentAppState.planLekcji.rooms.length} sal)</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.subjects} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, subjects: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="font-semibold text-slate-800">Przedmioty ({currentAppState.subjects.length})</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.teachers} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, teachers: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="font-semibold text-slate-800">Nauczyciele z pensum ({currentAppState.teachers.length})</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.classes} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, classes: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="font-semibold text-slate-800">Klasy i oddziały ({currentAppState.classes.length})</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.homerooms} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, homerooms: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="font-semibold text-slate-800">Gabinety domowe klas</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.assignments} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, assignments: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="font-semibold text-slate-800">Siatka przydziałów ({currentAppState.planLekcji.assignments.length} pozycji)</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer select-none bg-white p-2.5 rounded-xl border border-slate-200">
-                      <input 
-                        type="checkbox" 
-                        checked={saveOptions.dutySpots} 
-                        onChange={(e) => setSaveOptions(prev => ({ ...prev, dutySpots: e.target.checked }))}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="font-semibold text-slate-800">Tereny dyżurów ({currentAppState.dyzury.miejsca.length})</span>
-                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {TEMPLATE_SECTION_KEYS.map((key) => {
+                      const idField = SECTION_TO_ID_FIELD[key];
+                      const sectionItems = idField ? saveSelectableItemsBySection[key] || [] : [];
+                      const impactCategory = SECTION_TO_IMPACT_CATEGORY[key];
+                      const impactMap = impactCategory ? saveImpactsByCategory[impactCategory] : undefined;
+
+                      return (
+                        <div
+                          key={key}
+                          className={`bg-white p-2.5 rounded-xl border flex flex-col justify-between ${
+                            key === 'specialStudents' && saveOptions.specialStudents
+                              ? 'border-amber-300 bg-amber-50/30'
+                              : 'border-slate-200'
+                          }`}
+                        >
+                          <label className="flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={saveOptions[key]}
+                              onChange={(e) => handleToggleSaveSection(key, e.target.checked)}
+                              className="rounded border-slate-300 text-blue-600"
+                            />
+                            <span className="font-semibold text-slate-800">
+                              {TEMPLATE_SECTION_LABELS[key]}
+                            </span>
+                          </label>
+
+                          {idField && sectionItems.length > 0 && (
+                            <TemplateItemSelectionList
+                              sectionTitle={TEMPLATE_SECTION_LABELS[key]}
+                              items={sectionItems}
+                              selectedIds={saveOptions[key] ? saveSelectedIds[idField] : []}
+                              onChangeSelectedIds={(nextIds) =>
+                                handleChangeSaveItemIds(key, idField, nextIds, sectionItems.length)
+                              }
+                              isExpanded={Boolean(expandedSaveSections[key])}
+                              onToggleExpand={() =>
+                                setExpandedSaveSections((prev) => ({
+                                  ...prev,
+                                  [key]: !prev[key],
+                                }))
+                              }
+                              impactByItemId={impactMap}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1446,9 +1918,384 @@ export default function StructureTemplatesModal({
             </div>
           )}
 
+          {/* TAB 3: TEMPLATE CONTENTS PREVIEW & SELECTIVE APPLY */}
+          {activeTab === 'preview' && selectedTemplate && selectedTemplateContents && previewDependencyAnalysis && (
+            <TemplatePreviewTab
+              template={selectedTemplate}
+              templateContents={selectedTemplateContents}
+              applyOptions={applyOptions}
+              selectedIds={previewSelectedIds}
+              dependencyAnalysis={previewDependencyAnalysis}
+              onChangeSelectedIds={handlePreviewChangeSelectedIds}
+              onResolveMissingDependencies={handleResolvePreviewMissingDependencies}
+              onBackToBrowse={() => setActiveTab('browse')}
+              onPrepareApplyFromPreview={handlePrepareApply}
+              targetYear={targetYear}
+            />
+          )}
+
         </div>
 
       </div>
+
+      {/* Confirmation Dialog ("Co się stanie") in triggerConfirm style */}
+      {pendingApplyConfirm && selectedTemplate && (
+        <div
+          className={`fixed inset-0 ${Z_INDEX_CLASSES.MODAL} bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tpl-confirm-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden p-5 space-y-4 text-left">
+            <div className="flex items-start gap-3.5">
+              <div
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                  pendingApplyConfirm.report.yearValidation.hasCollision ||
+                  pendingApplyConfirm.report.dependencyWarnings.length > 0
+                    ? 'bg-amber-100 text-amber-600'
+                    : 'bg-emerald-100 text-emerald-600'
+                }`}
+              >
+                <AlertTriangle size={18} />
+              </div>
+              <div className="space-y-1 flex-1">
+                <h3 id="tpl-confirm-title" className="text-sm font-black text-slate-900 leading-tight">
+                  Podsumowanie wdrożenia — Co się stanie?
+                </h3>
+                <p className="text-[11px] text-slate-500 font-semibold">
+                  Szablon: „{selectedTemplate.name}” · Rok docelowy:{' '}
+                  <strong className="text-slate-800">
+                    {pendingApplyConfirm.report.yearValidation.normalizedYear}
+                  </strong>
+                </p>
+              </div>
+            </div>
+
+            {/* Resulting counts */}
+            <div className="grid grid-cols-4 gap-2 text-center bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
+              <div>
+                <span className="text-[9px] font-bold uppercase text-slate-400 block">Klasy</span>
+                <span className="text-sm font-black text-slate-800">
+                  {pendingApplyConfirm.report.resultingCounts.classes}
+                </span>
+              </div>
+              <div>
+                <span className="text-[9px] font-bold uppercase text-slate-400 block">Nauczyciele</span>
+                <span className="text-sm font-black text-slate-800">
+                  {pendingApplyConfirm.report.resultingCounts.teachers}
+                </span>
+              </div>
+              <div>
+                <span className="text-[9px] font-bold uppercase text-slate-400 block">Sale</span>
+                <span className="text-sm font-black text-slate-800">
+                  {pendingApplyConfirm.report.resultingCounts.rooms}
+                </span>
+              </div>
+              <div>
+                <span className="text-[9px] font-bold uppercase text-slate-400 block">Przydziały</span>
+                <span className="text-sm font-black text-slate-800">
+                  {pendingApplyConfirm.report.resultingCounts.assignments}
+                </span>
+              </div>
+            </div>
+
+            {/* Year collision alert */}
+            {pendingApplyConfirm.report.yearValidation.hasCollision && (
+              <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-800 space-y-1">
+                <p className="font-black">
+                  Wykryto kolizję roku szkolnego ({pendingApplyConfirm.report.yearValidation.normalizedYear})!
+                </p>
+                <p className="text-[11px] font-medium">
+                  Dane dla klucza{' '}
+                  <code className="font-mono bg-red-100 px-1 rounded">
+                    {pendingApplyConfirm.report.yearValidation.yearKey}
+                  </code>{' '}
+                  istnieją już w:{' '}
+                  {pendingApplyConfirm.report.yearValidation.collisionSources
+                    .map((s) => (s === 'archive' ? 'archiwum lat szkolnych' : 'harmonogramie sal (schedData)'))
+                    .join(' oraz ')}
+                  . Czy chcesz nadpisać ten rok, wybrać inny rok, czy anulować?
+                </p>
+              </div>
+            )}
+
+            {/* Dependency warnings */}
+            {pendingApplyConfirm.report.dependencyWarnings.length > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900 space-y-1">
+                <p className="font-black uppercase text-[10px] tracking-wider text-amber-800">
+                  Ostrzeżenia o zależnościach:
+                </p>
+                <ul className="list-disc pl-4 space-y-0.5 font-medium">
+                  {pendingApplyConfirm.report.dependencyWarnings.map((warn, idx) => (
+                    <li key={idx}>{warn}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Rejected / normalized references summary */}
+            {pendingApplyConfirm.report.removedCounts.total > 0 && (
+              <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-[11px] text-rose-900 space-y-1">
+                <p className="font-black">
+                  Odrzucono lub wyczyszczono niespójne elementy:{' '}
+                  <span>{pendingApplyConfirm.report.removedCounts.total}</span>
+                </p>
+                <ul className="list-disc pl-4 space-y-0.5 font-medium">
+                  {pendingApplyConfirm.report.removedReasons.map((item, idx) => (
+                    <li key={idx}>
+                      {item.reason}: <strong>{item.count}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Actions in triggerConfirm style */}
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingApplyConfirm(null)}
+                className="px-3 py-1.5 border border-slate-300 text-slate-600 font-bold text-[10px] rounded-lg hover:bg-slate-50 transition cursor-pointer"
+              >
+                Anuluj
+              </button>
+
+              {pendingApplyConfirm.report.yearValidation.hasCollision ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingApplyConfirm(null);
+                      setTimeout(() => targetYearInputRef.current?.focus(), 0);
+                    }}
+                    className="px-3 py-1.5 border border-indigo-300 bg-indigo-50 text-indigo-700 font-bold text-[10px] rounded-lg hover:bg-indigo-100 transition cursor-pointer"
+                  >
+                    Wybierz inny rok
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmApply}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-[10px] rounded-lg shadow-xs transition cursor-pointer"
+                  >
+                    Nadpisz istniejący rok
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleConfirmApply}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] rounded-lg shadow-xs transition cursor-pointer"
+                >
+                  Potwierdź i zastosuj
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Overwrite Template Warning Confirmation Dialog */}
+      {pendingOverwriteTemplate && (
+        <div
+          className={`fixed inset-0 ${Z_INDEX_CLASSES.MODAL} bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tpl-overwrite-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-md w-full overflow-hidden p-5 space-y-4 text-left">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle size={18} />
+              </div>
+              <div className="space-y-1 flex-1">
+                <h3 id="tpl-overwrite-title" className="text-sm font-black text-slate-900">
+                  Nadpisać szablon bieżącą strukturą?
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Zawartość szablonu <strong>„{pendingOverwriteTemplate.name}”</strong> zostanie trwale nadpisana danymi z bieżącego stanu szkoły ({currentAppState.yearLabel || 'Bieżący'}).
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={overwriteKeepExistingScope}
+                onChange={(e) => setOverwriteKeepExistingScope(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              <span>Zachowaj dotychczasowy zakres sekcji tego szablonu</span>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={overwriteAnonymizeTeachers}
+                onChange={(e) => setOverwriteAnonymizeTeachers(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              <span>Anonimizuj nauczycieli przy nadpisaniu</span>
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingOverwriteTemplate(null)}
+                className="px-3 py-1.5 border border-slate-300 text-slate-600 font-bold text-xs rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Anuluj
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmOverwriteTemplate}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg shadow-xs cursor-pointer"
+              >
+                Tak, nadpisz szablon
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Template Confirmation Dialog */}
+      {pendingDeleteTemplate && (
+        <div
+          className={`fixed inset-0 ${Z_INDEX_CLASSES.MODAL} bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tpl-delete-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-md w-full overflow-hidden p-5 space-y-4 text-left">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 size={18} />
+              </div>
+              <div className="space-y-1 flex-1">
+                <h3 id="tpl-delete-title" className="text-sm font-black text-slate-900">
+                  Usunąć szablon struktury?
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Czy na pewno chcesz trwale usunąć szablon <strong>„{pendingDeleteTemplate.name}”</strong>? Tej operacji nie można cofnąć.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteTemplate(null)}
+                className="px-3 py-1.5 border border-slate-300 text-slate-600 font-bold text-xs rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Anuluj
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteTemplate}
+                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-lg shadow-xs cursor-pointer"
+              >
+                Tak, usuń szablon
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SPE Personal Data RODO Export Guard Confirmation Dialog */}
+      {pendingSpeExportTemplate && (
+        <div
+          className={`fixed inset-0 ${Z_INDEX_CLASSES.MODAL} bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tpl-spe-export-title"
+        >
+          <div className="bg-white border border-amber-200 rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden p-5 space-y-4 text-left">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                <ShieldAlert size={18} />
+              </div>
+              <div className="space-y-1 flex-1">
+                <h3 id="tpl-spe-export-title" className="text-sm font-black text-slate-900">
+                  Szablon zawiera dane osobowe uczniów SPE (RODO)
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Szablon <strong>„{pendingSpeExportTemplate.name}”</strong> zawiera dane{' '}
+                  <strong>{pendingSpeExportTemplate.structure.specialStudents?.length || 0}</strong> uczniów ze wsparciem (imię, nazwisko, typ wsparcia/orzeczenia). Eksport do pliku JSON oznacza wyprowadzenie tych danych poza aplikację.
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={confirmSpeExportRodo}
+                onChange={(e) => setConfirmSpeExportRodo(e.target.checked)}
+                className="rounded border-amber-400 text-amber-600 mt-0.5"
+              />
+              <span>
+                Potwierdzam, że posiadam podstawę prawną (RODO) i wyrażam zgodę na wyeksportowanie danych osobowych uczniów SPE.
+              </span>
+            </label>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingSpeExportTemplate(null);
+                  setConfirmSpeExportRodo(false);
+                }}
+                className="px-3 py-1.5 border border-slate-300 text-slate-600 font-bold text-xs rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Anuluj
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const stripped = stripSpecialStudentsFromTemplate(pendingSpeExportTemplate);
+                  setPendingSpeExportTemplate(null);
+                  setConfirmSpeExportRodo(false);
+                  setPendingPasswordExportTemplate(stripped);
+                }}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-xs cursor-pointer"
+              >
+                Eksportuj bezpiecznie bez uczniów SPE
+              </button>
+              <button
+                type="button"
+                disabled={!confirmSpeExportRodo}
+                onClick={() => {
+                  const target = pendingSpeExportTemplate;
+                  setPendingSpeExportTemplate(null);
+                  setConfirmSpeExportRodo(false);
+                  setPendingPasswordExportTemplate(target);
+                }}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg shadow-xs cursor-pointer"
+              >
+                Eksportuj z uczniami SPE
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+
+    {/* BackupPasswordModal: Plaintext Warning & Optional AES-GCM Password Encryption for Template Export */}
+    <BackupPasswordModal
+      isOpen={Boolean(pendingPasswordExportTemplate)}
+      onClose={() => setPendingPasswordExportTemplate(null)}
+      mode="export"
+      onSubmit={handleExportEncryptedTemplate}
+      onSkip={handleExportPlaintextTemplate}
+    />
+
+    {/* BackupPasswordModal: Password Prompt for Encrypted Template Import */}
+    <BackupPasswordModal
+      isOpen={Boolean(pendingEncryptedImport)}
+      onClose={() => {
+        setPendingEncryptedImport(null);
+        setImportPasswordError('');
+      }}
+      mode="import"
+      errorMsg={importPasswordError}
+      onSubmit={handleDecryptAndImportTemplate}
+    />
+    </>
   );
 }

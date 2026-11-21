@@ -28,12 +28,14 @@ import {
   PlanDyzuryState,
   PlanLekcjiState,
   Hour,
-  SupportStaff
+  SupportStaff,
+  SchoolStructureTemplate
 } from '../types';
 import { sanitizeProtoPollution } from './validationSchemas';
 import { detectConflicts } from './conflictEngine';
 import { isGrade1to3 } from './roomUtils';
 import { computePlanLessonsHash, hasSchedDataEntries, PLAN_SYNC_HASH_PREFIX } from './planSyncHash';
+import { validateTemplate } from './structureTemplate';
 
 export interface ImportPayload {
   version?: string;
@@ -43,6 +45,7 @@ export interface ImportPayload {
   archive?: ArchiveEntry[];
   snapshots?: SnapshotEntry[];
   historyLogs?: AppEventLog[];
+  structureTemplates?: SchoolStructureTemplate[];
   [key: string]: unknown;
 }
 
@@ -85,6 +88,8 @@ export interface FileMergeConfig {
   importSnapshots: boolean;
   snapshotsStrategy: MergeStrategy;
   importHistoryLogs: boolean;
+  importStructureTemplates?: boolean;
+  structureTemplatesStrategy?: MergeStrategy;
 }
 
 /**
@@ -346,7 +351,8 @@ export function normalizeImportPayload(rawInput: unknown): ImportPayload {
       schedData: (raw.schedData && typeof raw.schedData === 'object') ? (raw.schedData as SchedData) : {},
       archive: Array.isArray(raw.archive) ? (raw.archive as ArchiveEntry[]) : [],
       snapshots: Array.isArray(raw.snapshots) ? (raw.snapshots as SnapshotEntry[]) : [],
-      historyLogs: Array.isArray(raw.historyLogs) ? (raw.historyLogs as AppEventLog[]) : []
+      historyLogs: Array.isArray(raw.historyLogs) ? (raw.historyLogs as AppEventLog[]) : [],
+      structureTemplates: Array.isArray(raw.structureTemplates) ? (raw.structureTemplates as SchoolStructureTemplate[]) : []
     });
   }
 
@@ -359,7 +365,8 @@ export function normalizeImportPayload(rawInput: unknown): ImportPayload {
       schedData: (raw.schedData && typeof raw.schedData === 'object') ? (raw.schedData as SchedData) : {},
       archive: Array.isArray(raw.archive) ? (raw.archive as ArchiveEntry[]) : [],
       snapshots: Array.isArray(raw.snapshots) ? (raw.snapshots as SnapshotEntry[]) : [],
-      historyLogs: Array.isArray(raw.historyLogs) ? (raw.historyLogs as AppEventLog[]) : []
+      historyLogs: Array.isArray(raw.historyLogs) ? (raw.historyLogs as AppEventLog[]) : [],
+      structureTemplates: Array.isArray(raw.structureTemplates) ? (raw.structureTemplates as SchoolStructureTemplate[]) : []
     });
   }
 
@@ -379,7 +386,8 @@ export function normalizeImportPayload(rawInput: unknown): ImportPayload {
     schedData: (raw.schedData && typeof raw.schedData === 'object') ? (raw.schedData as SchedData) : {},
     archive: [],
     snapshots: [],
-    historyLogs: []
+    historyLogs: [],
+    structureTemplates: Array.isArray(raw.structureTemplates) ? (raw.structureTemplates as SchoolStructureTemplate[]) : []
   });
 }
 
@@ -524,6 +532,7 @@ export function inspectFilePayload(rawPayload: ImportPayload, fileName: string =
     archiveCount: Array.isArray(payload.archive) ? payload.archive.length : 0,
     snapshotsCount: Array.isArray(payload.snapshots) ? payload.snapshots.length : 0,
     historyLogsCount: Array.isArray(payload.historyLogs) ? payload.historyLogs.length : 0,
+    structureTemplatesCount: Array.isArray(payload.structureTemplates) ? payload.structureTemplates.length : 0,
     detectedRole
   };
 }
@@ -608,7 +617,9 @@ export function createDefaultFileMergeConfig(
     archiveStrategy: 'merge',
     importSnapshots: isFirstFile,
     snapshotsStrategy: 'merge',
-    importHistoryLogs: false
+    importHistoryLogs: false,
+    importStructureTemplates: isFirstFile,
+    structureTemplatesStrategy: 'merge'
   };
 }
 
@@ -1012,13 +1023,15 @@ export async function executeMultiFileMerge(
   currentArchive: ArchiveEntry[],
   currentSnapshots: SnapshotEntry[],
   currentLogs: AppEventLog[],
-  fileConfigs: FileMergeConfig[]
+  fileConfigs: FileMergeConfig[],
+  currentStructureTemplates: SchoolStructureTemplate[] = []
 ): Promise<{
   mergedState: AppState;
   mergedSched: SchedData;
   mergedArchive: ArchiveEntry[];
   mergedSnapshots: SnapshotEntry[];
   mergedLogs: AppEventLog[];
+  mergedStructureTemplates: SchoolStructureTemplate[];
   overallReport: string[];
 }> {
   let mergedState: AppState = sanitizeAppState(JSON.parse(JSON.stringify(currentState)));
@@ -1026,6 +1039,9 @@ export async function executeMultiFileMerge(
   let mergedArchive: ArchiveEntry[] = Array.isArray(currentArchive) ? JSON.parse(JSON.stringify(currentArchive)) : [];
   let mergedSnapshots: SnapshotEntry[] = Array.isArray(currentSnapshots) ? JSON.parse(JSON.stringify(currentSnapshots)) : [];
   let mergedLogs: AppEventLog[] = Array.isArray(currentLogs) ? JSON.parse(JSON.stringify(currentLogs)) : [];
+  let mergedStructureTemplates: SchoolStructureTemplate[] = Array.isArray(currentStructureTemplates)
+    ? JSON.parse(JSON.stringify(currentStructureTemplates))
+    : [];
   const overallReport: string[] = [];
 
   for (const config of fileConfigs) {
@@ -1065,6 +1081,26 @@ export async function executeMultiFileMerge(
       report.push(`Historia zdarzeń`);
     }
 
+    // Structure templates handling (validated per item)
+    if (config.importStructureTemplates && Array.isArray(config.payload.structureTemplates)) {
+      const validIncoming: SchoolStructureTemplate[] = [];
+      config.payload.structureTemplates.forEach((rawTpl) => {
+        const res = validateTemplate(rawTpl);
+        if (res.isValid && res.data) {
+          validIncoming.push(res.data);
+        }
+      });
+
+      if (config.structureTemplatesStrategy === 'replace') {
+        mergedStructureTemplates = JSON.parse(JSON.stringify(validIncoming));
+      } else {
+        const existingTplIds = new Set(mergedStructureTemplates.map(t => t?.id).filter(Boolean));
+        const newTpls = validIncoming.filter(t => !existingTplIds.has(t.id));
+        mergedStructureTemplates.push(...JSON.parse(JSON.stringify(newTpls)));
+      }
+      report.push(`Szablony struktury (${validIncoming.length})`);
+    }
+
     if (report.length > 0) {
       overallReport.push(`[${config.fileName}]: ${report.join(', ')}`);
     }
@@ -1086,6 +1122,7 @@ export async function executeMultiFileMerge(
     mergedArchive,
     mergedSnapshots,
     mergedLogs,
+    mergedStructureTemplates,
     overallReport
   };
 }

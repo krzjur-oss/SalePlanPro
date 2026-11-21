@@ -8,6 +8,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { AppState, SchedData, Class, Teacher, ClassRoom } from '../types';
 import { QrItemConfig, QrPrintSheetTemplate, QrTargetType } from '../types/reports';
+import { requestAlert } from '../services/confirmDialog';
 import { 
   FileSpreadsheet, QrCode, Download, Printer, Copy, Check, ExternalLink,
   Search, Filter, Smartphone, CheckCircle, Sparkles, Layers, User, MapPin,
@@ -192,7 +193,7 @@ export default function EksportIRaporty({
   };
 
   // Drukowanie kart kodów QR
-  const handlePrintQrSheets = () => {
+  const handlePrintQrSheets = async () => {
     const html = generateQrPrintHtml(filteredQrItems, printTemplate, appState);
     const printWindow = window.open('', '_blank');
     if (printWindow) {
@@ -200,7 +201,11 @@ export default function EksportIRaporty({
       printWindow.document.write(html);
       printWindow.document.close();
     } else {
-      alert('Przeglądarka zablokowała wyskakujące okno. Zezwól na wyskakujące okna dla tej strony.');
+      await requestAlert({
+        title: 'Zablokowane okno druku',
+        message: 'Przeglądarka zablokowała wyskakujące okno. Zezwól na wyskakujące okna dla tej strony.',
+        tone: 'warning',
+      });
     }
   };
 

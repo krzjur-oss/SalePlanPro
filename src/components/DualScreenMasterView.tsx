@@ -11,6 +11,7 @@ import {
 import { 
   dualScreenService 
 } from '../services/dualScreenService';
+import { requestAlert, requestConfirm } from '../services/confirmDialog';
 import { 
   Sparkles, Layers, MapPin, Shield, Printer, BarChart2, Sliders, HelpCircle,
   Monitor, ExternalLink, RefreshCw, CheckCircle2, AlertTriangle, Search,
@@ -248,7 +249,11 @@ export default function DualScreenMasterView({
           timestamp: Date.now()
         });
 
-        alert(`Automatyczny generator zakończył pracę! Rozmieszczono ${placedCount} lekcji w planie.`);
+        void requestAlert({
+          title: 'Generator planu',
+          message: `Automatyczny generator zakończył pracę! Rozmieszczono ${placedCount} lekcji w planie.`,
+          tone: 'info',
+        });
       } catch (err) {
         console.error('Błąd generatora:', err);
       } finally {
@@ -257,8 +262,14 @@ export default function DualScreenMasterView({
     }, 400);
   };
 
-  const handleClearAllLessons = () => {
-    if (!confirm('Czy jesteś pewien, że chcesz wyczyścić wszystkie lekcje z planu klas?')) return;
+  const handleClearAllLessons = async () => {
+    const confirmed = await requestConfirm({
+      title: 'Czyszczenie planu klas',
+      message: 'Czy jesteś pewien, że chcesz wyczyścić wszystkie lekcje z planu klas?',
+      confirmLabel: 'Wyczyść lekcje',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     onChangeAppState(prev => ({
       ...prev,
       planLekcji: {

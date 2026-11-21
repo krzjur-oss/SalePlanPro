@@ -19,6 +19,7 @@ import { isTeacherAvailableAt } from '../utils/availability';
 import { autoGenerateRooms } from '../utils/roomGenerator';
 import { buildAssignmentCombinedClasses } from '../utils/roomUtils';
 import { computePlanLessonsHash } from '../utils/planSyncHash';
+import { requestConfirm } from '../services/confirmDialog';
 
 // Parsowanie wpisu klasy z ewentualnym oznaczeniem grupy (np. "5A (gr1)")
 function parseClassWithGroup(raw: string): { baseClass: string; groupName: string | null; display: string }[] {
@@ -1460,7 +1461,7 @@ export default function PlanSal({
     notify('Wyczyszczono przydział', 'ok');
   };
 
-  const handleClearRoomColumn = (col: any, colKeyStr: string) => {
+  const handleClearRoomColumn = async (col: any, colKeyStr: string) => {
     if (presentationMode) return;
     const yearKey = appState.yearKey;
     const dayData = schedData[yearKey]?.[activeDay];
@@ -1484,7 +1485,12 @@ export default function PlanSal({
       return;
     }
 
-    if (!window.confirm(`Czy na pewno chcesz usunąć wszystkie (${lessonCount}) przydziały z sali ${roomName} dla wybranego dnia (${DAYS[activeDay]})?`)) {
+    if (!(await requestConfirm({
+      title: 'Wyczyść przydziały sali',
+      message: `Czy na pewno chcesz usunąć wszystkie (${lessonCount}) przydziały z sali ${roomName} dla wybranego dnia (${DAYS[activeDay]})?`,
+      confirmLabel: 'Tak, usuń',
+      tone: 'danger',
+    }))) {
       return;
     }
 
