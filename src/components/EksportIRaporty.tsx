@@ -225,7 +225,7 @@ export default function EksportIRaporty({
               Arkusze Excel (.xlsx) & Mobilne Kody QR
             </h1>
             <p className="text-xs md:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Generuj profesjonalne skoroszyty kalkulacyjne Microsoft Excel z kompletem tabel i podsumowań oraz twórz gotowe do wydruku karty z kodami QR dla uczniów, nauczycieli i sal do błyskawicznego podglądu w smartfonie bez konieczności logowania.
+              Generuj profesjonalne skoroszyty kalkulacyjne Microsoft Excel z kompletem tabel i podsumowań oraz twórz gotowe do wydruku karty z kodami QR prowadzące do podglądu planu w przeglądarce, w której zapisano dane szkoły.
             </p>
           </div>
 
@@ -463,6 +463,14 @@ export default function EksportIRaporty({
       {/* ========================================================================= */}
       {activeSubTab === 'qrcode' && (
         <div className="space-y-6 animate-in fade-in">
+          {/* INFORMACJA O ZAKRESIE DZIAŁANIA KODÓW QR */}
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 text-amber-950 shadow-xs" role="note">
+            <Info size={18} className="text-amber-600 shrink-0 mt-0.5" />
+            <p className="text-xs font-semibold leading-relaxed">
+              Kody działają na urządzeniach, w których zapisano ten plan (ta sama przeglądarka/profil). Na innych urządzeniach pokażą komunikat o braku danych.
+            </p>
+          </div>
+
           {/* PASEK KONTROLNY: WYBÓR KATEGORII, SZABLONU I DRUKOWANIE */}
           <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
             {/* PRZEŁĄCZNIK KATEGORII */}

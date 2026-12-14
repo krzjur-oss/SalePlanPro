@@ -14,11 +14,11 @@ import { escapeHtml } from '../utils/sanitizer';
  * Budowanie adresu URL do bezpośredniego widoku mobilnego
  */
 export function buildMobilePlanUrl(type: QrTargetType, id: string, yearKey?: string): string {
+  const ykParam = yearKey ? `&yk=${encodeURIComponent(yearKey)}` : '';
   if (typeof window === 'undefined') {
-    return `https://saleplan.pro/?view=mobile_plan&type=${type}&id=${encodeURIComponent(id)}`;
+    return `?view=mobile_plan&type=${type}&id=${encodeURIComponent(id)}${ykParam}`;
   }
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  const ykParam = yearKey ? `&yk=${encodeURIComponent(yearKey)}` : '';
   return `${baseUrl}?view=mobile_plan&type=${type}&id=${encodeURIComponent(id)}${ykParam}`;
 }
 
@@ -148,6 +148,7 @@ export function generateQrPrintHtml(
   const yearLabel = appState.yearLabel || '';
   const safeSchoolName = escapeHtml(schoolName);
   const safeYearLabel = escapeHtml(yearLabel);
+  const safeBrowserNote = escapeHtml('Działa w przeglądarce, w której zapisano plan');
 
   let gridClass = 'grid-6';
   if (template === 'cards_12') gridClass = 'grid-12';
@@ -174,9 +175,10 @@ export function generateQrPrintHtml(
           <div class="door-desc">${safeSubtitle}</div>
           <div class="qr-box">
             ${hasValidQr ? `<img src="${safeQrDataUrl}" alt="${safeTitle}" class="qr-img" />` : ''}
+            <div class="qr-scope-note">${safeBrowserNote}</div>
           </div>
           <div class="door-footer">
-            <span class="scan-cta">📱 Zeskanuj telefonem rozkład sali</span>
+            <span class="scan-cta">📱 Zeskanuj rozkład sali</span>
             <span class="sys-brand">SalePlan Pro</span>
           </div>
         </div>
@@ -193,6 +195,7 @@ export function generateQrPrintHtml(
           <div class="card-12-title">${safeTitle}</div>
           <div class="card-12-qr">
             ${hasValidQr ? `<img src="${safeQrDataUrl}" alt="${safeTitle}" />` : ''}
+            <div class="qr-scope-note">${safeBrowserNote}</div>
           </div>
           <div class="card-12-footer">Zeskanuj plan lekcji</div>
         </div>
@@ -212,17 +215,18 @@ export function generateQrPrintHtml(
             <div class="card-title">${safeTitle}</div>
             <div class="card-subtitle">${safeSubtitle}</div>
             <div class="card-instructions">
-              <p>📌 <strong>Plan w smartfonie:</strong></p>
+              <p>📌 <strong>Podgląd mobilny planu:</strong></p>
               <ul>
-                <li>Zeskanuj kod aparatem telefonu</li>
-                <li>Działa offline bez logowania</li>
-                <li>Zawsze aktualny harmonogram</li>
+                <li>Zeskanuj kod na urządzeniu z planem</li>
+                <li>Otwiera zapisany lokalnie harmonogram</li>
+                <li>Aktualny stan z tej przeglądarki</li>
               </ul>
             </div>
           </div>
           <div class="card-qr-box">
             ${hasValidQr ? `<img src="${safeQrDataUrl}" alt="${safeTitle}" class="qr-img-large" />` : ''}
             <span class="qr-direct-link">${safeDirectLink}</span>
+            <div class="qr-scope-note">${safeBrowserNote}</div>
           </div>
         </div>
         <div class="card-footer">
@@ -368,6 +372,13 @@ export function generateQrPrintHtml(
           font-size: 8px;
           color: #94a3b8;
           word-break: break-all;
+          display: block;
+        }
+        .qr-scope-note {
+          font-size: 8px;
+          color: #64748b;
+          margin-top: 3px;
+          line-height: 1.25;
         }
         .card-footer {
           margin-top: 10px;

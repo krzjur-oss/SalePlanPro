@@ -30,6 +30,7 @@ import ExportModal, { ExportOptions } from './components/ExportModal';
 import ImportModal from './components/ImportModal';
 import SecurityModal from './components/SecurityModal';
 import TermsModal from './components/TermsModal';
+import { TERMS_VERSION } from './constants/legal';
 import ErrorBoundary from './components/ErrorBoundary';
 import { sanitizeAppState, ImportPayload } from './utils/mergeEngine';
 import { StateMeta, AppStateSchema, SchedDataSchema } from './utils/validationSchemas';
@@ -294,6 +295,10 @@ export default function App() {
     }
     return sortAppState(getDemoAppState());
   });
+  const [appStateStorageStatus, setAppStateStorageStatus] = useState<'checking' | 'stored' | 'missing'>(() => {
+    const saved = getStorageItemSync<AppState>(STORAGE_KEYS.APP_STATE);
+    return saved ? 'stored' : 'checking';
+  });
 
   const [schedData, setSchedData] = useState<SchedData>(() => {
     const saved = getStorageItemSync<SchedData>(STORAGE_KEYS.SCHED_DATA);
@@ -485,6 +490,7 @@ export default function App() {
         if (appStateResult.status === 'error') {
           setBlockedWrites(prev => ({ ...prev, [STORAGE_KEYS.APP_STATE]: true }));
           setStorageInitError(`Błąd odczytu bazy IndexedDB dla klucza APP_STATE: ${appStateResult.error}. Zapisy bazy danych zostały wstrzymane dla bezpieczeństwa.`);
+          setAppStateStorageStatus('missing');
           storageReadyRef.current = false;
           setStorageReady(false);
           return;
@@ -520,6 +526,7 @@ export default function App() {
               rawContent: typeof rawAppState === 'string' ? rawAppState : JSON.stringify(rawAppState, null, 2)
             });
             setStorageInitError('Wykryto uszkodzone dane konfiguracji (APP_STATE). Zapisy bazy danych zostały wstrzymane dla bezpieczeństwa.');
+            setAppStateStorageStatus('missing');
             storageReadyRef.current = false;
             setStorageReady(false);
             return;
@@ -658,10 +665,12 @@ export default function App() {
 
         setAppState(targetAppState);
         multiTabStateService.setLocalRevision(dbRev);
+        setAppStateStorageStatus('stored');
       } else {
         // Keep current in-memory state
         targetAppState = stateRef.current.appState;
         targetSchedData = stateRef.current.schedData;
+        setAppStateStorageStatus(idbState ? 'stored' : 'missing');
       }
 
       // Memorize loaded references as hydratedRef so debounced effect skips unedited initial state
@@ -789,6 +798,7 @@ export default function App() {
     } catch (e: unknown) {
       console.warn('Inicjalizacja IndexedDB zakończona z błędem:', e);
       setStorageInitError(e instanceof Error ? e.message : 'Błąd połączenia z bazą IndexedDB.');
+      setAppStateStorageStatus(prev => (prev === 'checking' ? 'missing' : prev));
       storageReadyRef.current = false;
       setStorageReady(false);
     } finally {
@@ -1528,33 +1538,33 @@ export default function App() {
     }
   };
 
-  const CURRENT_VERSION = '3.17.0';
+  const CURRENT_VERSION = '3.17.1';
   const [showVersionToast, setShowVersionToast] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
 
   useEffect(() => {
     const checkTermsAndVersion = async () => {
-      // 1. Sprawdzenie akceptacji regulaminu i licencji (wymagane przy 1. uruchomieniu)
+      // 1. Sprawdzenie akceptacji regulaminu i licencji (wymagane przy 1. uruchomieniu oraz zmianie TERMS_VERSION)
       let needsTerms = false;
       try {
+        let termsPayload: { accepted?: boolean; termsVersion?: string } | null = null;
         const localDirect = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.TERMS_ACCEPTED) : null;
         if (localDirect) {
           try {
-            const parsed = JSON.parse(localDirect);
-            if (parsed && parsed.accepted) {
-              needsTerms = false;
-            } else {
-              needsTerms = true;
-            }
+            termsPayload = JSON.parse(localDirect);
           } catch {
-            needsTerms = true;
+            termsPayload = null;
           }
-        } else {
-          const termsData = await getStorageItem<{ accepted?: boolean }>(STORAGE_KEYS.TERMS_ACCEPTED) || getStorageItemSync<{ accepted?: boolean }>(STORAGE_KEYS.TERMS_ACCEPTED);
-          if (!termsData || !termsData.accepted) {
-            setShowTermsModal(true);
-            needsTerms = true;
-          }
+        }
+        if (!termsPayload) {
+          termsPayload =
+            await getStorageItem<{ accepted?: boolean; termsVersion?: string }>(STORAGE_KEYS.TERMS_ACCEPTED) ||
+            getStorageItemSync<{ accepted?: boolean; termsVersion?: string }>(STORAGE_KEYS.TERMS_ACCEPTED);
+        }
+
+        if (!termsPayload || termsPayload.accepted !== true || termsPayload.termsVersion !== TERMS_VERSION) {
+          setShowTermsModal(true);
+          needsTerms = true;
         }
       } catch (e) {
         console.warn('Weryfikacja akceptacji regulaminu:', e);
@@ -1581,7 +1591,8 @@ export default function App() {
     const payload = {
       accepted: true,
       acceptedAt: new Date().toISOString(),
-      version: CURRENT_VERSION
+      version: CURRENT_VERSION,
+      termsVersion: TERMS_VERSION
     };
     try {
       if (typeof localStorage !== 'undefined') {
@@ -2848,8 +2859,67 @@ export default function App() {
     );
   }
 
-  // W trybie bezpośredniego podglądu z kodu QR (?view=mobile_plan) renderuj natychmiast MobilePlanViewer
+  // W trybie bezpośredniego podglądu z kodu QR (?view=mobile_plan) weryfikuj czy w pamięci zapisano plan użytkownika
   if (isMobilePlanMode) {
+    const handleExitMobilePlan = () => {
+      setIsMobilePlanMode(false);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('view');
+        url.searchParams.delete('type');
+        url.searchParams.delete('id');
+        url.searchParams.delete('yk');
+        window.history.pushState({}, '', url.toString());
+      }
+    };
+
+    if (appStateStorageStatus === 'checking') {
+      return (
+        <>
+          <div className="h-screen w-screen flex items-center justify-center bg-slate-950 text-slate-100 font-sans">
+            <div className="flex flex-col items-center gap-3">
+              <div className="w-8 h-8 border-3 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+              <p className="text-sm font-semibold">Ładowanie planu mobilnego...</p>
+            </div>
+          </div>
+          <ConfirmDialogModal />
+        </>
+      );
+    }
+
+    if (appStateStorageStatus === 'missing') {
+      return (
+        <>
+          <div
+            data-testid="mobile-plan-missing"
+            className="min-h-screen w-screen flex items-center justify-center bg-slate-950 text-slate-100 p-5 font-sans"
+          >
+            <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-5">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <QrCode size={28} />
+              </div>
+              <div className="space-y-2">
+                <h1 className="text-lg sm:text-xl font-black text-white">
+                  Plan nie jest dostępny na tym urządzeniu
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Ten plan nie jest dostępny na tym urządzeniu. Kod QR otwiera plan zapisany w przeglądarce, w której został utworzony. Poproś o plan w formie wydruku lub pliku.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExitMobilePlan}
+                className="w-full py-3 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer shadow-md"
+              >
+                Przejdź do programu
+              </button>
+            </div>
+          </div>
+          <ConfirmDialogModal />
+        </>
+      );
+    }
+
     return (
       <>
         <Suspense fallback={
@@ -2863,17 +2933,7 @@ export default function App() {
           <MobilePlanViewer
             appState={appState}
             schedData={schedData}
-            onBackToApp={() => {
-              setIsMobilePlanMode(false);
-              if (typeof window !== 'undefined') {
-                const url = new URL(window.location.href);
-                url.searchParams.delete('view');
-                url.searchParams.delete('type');
-                url.searchParams.delete('id');
-                url.searchParams.delete('yk');
-                window.history.pushState({}, '', url.toString());
-              }
-            }}
+            onBackToApp={handleExitMobilePlan}
           />
         </Suspense>
         <ConfirmDialogModal />
@@ -3876,9 +3936,9 @@ export default function App() {
                     <X size={15} />
                   </button>
                 </div>
-                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.17.0!</h4>
+                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.17.1!</h4>
                 <p className="text-[10.5px] text-slate-400 font-medium leading-relaxed">
-                  Szablony Struktury Szkoły v2 (selekcja pojedynczych elementów, podgląd i normalizacja referencji), wspólny silnik awansu klas (również rzymskich I–VIII), ochrona RODO uczniów SPE z szyfrowanym eksportem JSON oraz spójne okna potwierdzeń aplikacji.
+                  Bezpieczny tryb kodów QR bez danych demo, rzeczywista akceptacja regulaminu z wersjonowaniem dokumentów ({TERMS_VERSION}), ujednolicona Darmowa Licencja Szkolno-Prywatna oraz aktualizacja narzędzi dev.
                 </p>
                 <div className="pt-2 flex items-center gap-2">
                   <button

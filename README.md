@@ -1,4 +1,4 @@
-# SalePlan Pro v3.17.0 🗓️🏫 (SchedData Engine)
+# SalePlan Pro v3.17.1 🗓️🏫 (SchedData Engine)
 
 Profesjonalny, bezpieczny i w pełni autonomiczny system do kompleksowego planowania lekcji, optymalnego przydziału sal lekcyjnych oraz układania i walidacji harmonogramów dyżurów nauczycielskich. Zaprojektowany z myślą o polskich szkołach podstawowych i ponadpodstawowych.
 
@@ -133,8 +133,8 @@ Szczegółowy wykaz wszystkich zmian, nowości, poprawek oraz historii kolejnych
 
 ## 📄 Licencja
 
-Projekt objęty jest **Wolną Licencją Domowo-Edukacyjną (Zastrzeżoną) — WLDE**.  
-Bezpłatny do użytku prywatnego oraz w placówkach oświatowych. Kopiowanie, odsprzedaż i komercjalizacja bez pisemnej zgody Autora są zabronione.
+Projekt objęty jest **Darmową Licencją Szkolno-Prywatną (Zastrzeżoną)** (obowiązuje od `2026-12-14` dla wersji 3.17.1 i kolejnych).  
+Bezpłatny do użytku szkolnego (placówki oświatowe) oraz prywatnego/domowego (osoby fizyczne, cele własne). Kopiowanie i dystrybucja poza własnym użytkiem, usuwanie informacji o autorze, odsprzedaż, komercjalizacja oraz tworzenie produktów pochodnych bez pisemnej zgody Autora są zabronione.
 
-**Autor**: mgr Krzysztof Jureczek  
-Copyright © 2026 Krzysztof Jureczek. Wszelkie prawa zastrzeżone.
+**Autor**: mgr Krzysztof Jureczek · **Kontakt**: kjureczek@proton.me  
+Copyright © 2026 mgr Krzysztof Jureczek. Wszelkie prawa zastrzeżone.

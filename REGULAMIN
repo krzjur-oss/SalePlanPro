@@ -1,59 +1,64 @@
-# Regulamin Korzystania i Polityka Prywatności Aplikacji SalePlan Pro v3 🛡️⚖️
+# Regulamin Korzystania i Polityka Prywatności Aplikacji SalePlan Pro 🛡️⚖️
 
-Niniejszy dokument określa zasady korzystania z aplikacji **SalePlan Pro v3** (zwanej dalej „Aplikacją”) oraz zasady ochrony danych osobowych i politykę prywatności.
+Niniejszy dokument określa zasady korzystania z aplikacji **SalePlan Pro** (zwanej dalej „Aplikacją”) oraz zasady ochrony danych osobowych i politykę prywatności.  
+**Wersja dokumentu:** `2026-12-14` · **Obowiązuje od:** `2026-12-14` (dla wersji **3.17.1** oraz każdej kolejnej wersji programu, dopóki autor nie opublikuje nowej wersji dokumentów).
 
 ---
 
 ## § 1. Postanowienia Ogólne
 
-1. Aplikacja **SalePlan Pro v3** jest darmowym, autonomicznym narzędziem wspomagającym tworzenie planów lekcji, przydział sal lekcyjnych oraz układanie harmonogramów dyżurów w szkołach i placówkach oświatowych.
-2. Oprogramowanie dystrybuowane jest na warunkach Darmowej Licencji Edukacyjnej (Zastrzeżonej). Zezwala ona na bezpłatne korzystanie z oprogramowania w placówkach oświatowych, lecz zabrania kopiowania, dystrybuowania, modyfikowania oraz komercjalizacji kodu bez uprzedniej pisemnej zgody autora. Szczegółowe zapisy licencji znajdują się w pliku LICENSE.
-3. Korzystanie z Aplikacji oznacza akceptację warunków niniejszego regulaminu.
+1. Aplikacja **SalePlan Pro** jest darmowym, autonomicznym narzędziem wspomagającym tworzenie planów lekcji, przydział sal lekcyjnych oraz układanie harmonogramów dyżurów.
+2. Właścicielem, twórcą i jedynym autorem Aplikacji jest **mgr Krzysztof Jureczek** (dalej: „Autor”).
+3. Oprogramowanie dystrybuowane jest na warunkach **Darmowej Licencji Szkolno-Prywatnej (Zastrzeżonej)**. Regulamin i Licencja (plik `LICENSE`) stanowią całość i obowiązują łącznie.
+4. Korzystanie z Aplikacji oznacza akceptację warunków niniejszego Regulaminu oraz Licencji.
 
 ---
 
-## § 2. Architektura Aplikacji i Przechowywanie Danych (Offline-First)
+## § 2. Przeznaczenie i Zakres Użytku
+
+1. Aplikacja przeznaczona jest wyłącznie do:
+   - **bezpłatnego użytku szkolnego** — w placówkach oświatowych (przedszkola, szkoły podstawowe i ponadpodstawowe, uczelnie, świetlice, placówki opiekuńczo-wychowawcze i terapeutyczne),
+   - **bezpłatnego użytku prywatnego/domowego** — przez osoby fizyczne, w celach własnych.
+2. Aplikacja jest całkowicie bezpłatna dla powyższego zakresu i nie zawiera reklam ani płatnych subskrypcji.
+3. Kopiowanie i dystrybucja poza własnym użytkiem, usuwanie informacji o autorze, odsprzedaż, komercjalizacja oraz tworzenie produktów pochodnych bez uprzedniej pisemnej zgody Autora są zabronione. Użytek komercyjny poza szkolnym i prywatnym nie jest objęty licencją.
+
+---
+
+## § 3. Architektura Aplikacji i Przechowywanie Danych (Offline-First)
 
 1. **Brak Serwera i Baz Chmurowych**: Aplikacja nie korzysta z żadnych zewnętrznych baz danych ani chmur obliczeniowych do przechowywania planów lekcji utworzonych przez użytkownika.
-2. **Lokalny Zapis (Local Storage)**: Wszystkie dane wprowadzane do Aplikacji (w tym: plany zajęć, przypisania nauczycieli, sal, nazwy klas, podziały na grupy, ustawienia) są zapisywane i przetwarzane **wyłącznie lokalnie w pamięci przeglądarki internetowej użytkownika** (`localStorage`).
-3. **PWA i Service Worker**: Aplikacja jest przystosowana do pracy w trybie offline jako *Progressive Web App (PWA)*. Pliki aplikacji (HTML, JS, CSS, Ikony) są zapisywane w pamięci podręcznej przeglądarki użytkownika, umożliwiając uruchomienie programu bez dostępu do sieci.
-4. **Czyszczenie Danych**: Wyczyszczenie danych przeglądarki (pamięci podręcznej, plików cookies lub danych lokalnych witryn) dla domeny, na której uruchomiona jest Aplikacja, spowoduje bezpowrotne usunięcie zapisanych planów lekcji, chyba że użytkownik wcześniej wykonał kopię zapasową (eksport pliku ze strukturą planu).
+2. **Lokalny Zapis (IndexedDB / Local Storage)**: Wszystkie dane wprowadzane do Aplikacji (w tym: plany zajęć, przypisania nauczycieli, sal, nazwy klas, podziały na grupy, ustawienia) są zapisywane i przetwarzane **wyłącznie lokalnie w pamięci przeglądarki internetowej użytkownika** (`IndexedDB` / `localStorage`).
+3. **PWA i Service Worker**: Aplikacja jest przystosowana do pracy w trybie offline jako *Progressive Web App (PWA)*. Pliki aplikacji (HTML, JS, CSS, ikony) są zapisywane w pamięci podręcznej przeglądarki użytkownika, umożliwiając uruchomienie programu bez dostępu do sieci.
+4. **Czyszczenie Danych**: Wyczyszczenie danych przeglądarki dla domeny, na której uruchomiona jest Aplikacja, spowoduje bezpowrotne usunięcie zapisanych planów lekcji, chyba że użytkownik wcześniej wykonał kopię zapasową (eksport pliku).
 
 ---
 
-## § 3. Ochrona Danych Osobowych (RODO / GDPR)
+## § 4. Ochrona Danych Osobowych (RODO / GDPR)
 
-1. **Privacy by Design**: Konstrukcja Aplikacji uniemożliwia autorom lub podmiotom trzecim wgląd w dane wprowadzane przez użytkownika. Żadne dane osobowe nie są przesyłane przez sieć na serwer zewnętrzny.
-2. **Administrator Danych**: Administratorem danych osobowych w rozumieniu Ogólnego Rozporządzenia o Ochronie Danych (RODO) wprowadzanych do programu (np. nazwisk nauczycieli, uczniów czy klas) jest **wyłącznie użytkownik końcowy** (np. szkoła, dyrektor lub wyznaczony pracownik układający plan lekcji).
-3. **Brak Powierzenia Przetwarzania**: Autorzy Aplikacji nie są podmiotem przetwarzającym dane (procesorem) w rozumieniu RODO, ponieważ nie mają żadnego technicznego ani fizycznego dostępu do wprowadzanych przez użytkownika danych.
-
----
-
-## § 4. Dziennik Diagnostyki i Błędów (Error Log)
-
-1. Aplikacja posiada wbudowany, lokalny **Dziennik Diagnostyki i Błędów**, ułatwiający diagnozowanie problemów z instalacją i działaniem programu (zwłaszcza w przeglądarce Google Chrome po wyczyszczeniu danych przeglądarek).
-2. **Zasada Pełnej Anonimizacji (RODO Compliant)**: W celu ochrony prywatności i zachowania pełnej zgodności z przepisami o ochronie danych osobowych, dziennik błędów oraz funkcja eksportu logu diagnostycznego **nie rejestrują ani nie eksportują żadnych danych wprowadzonych przez użytkownika**.
-3. **Zakres Zbieranych Danych Diagnostycznych**: Zapisowi i eksportowi podlegają wyłącznie techniczne parametry systemu:
-   - Komunikaty błędów silnika JavaScript oraz stos wywołań (stack trace),
-   - Informacje o przeglądarce i systemie operacyjnym (User Agent),
-   - Rozdzielczość ekranu, okna oraz orientacja urządzenia (pion/poziom),
-   - Status połączenia sieciowego (online/offline) oraz status instalacji PWA,
-   - Numeryczne i w pełni zanonimizowane statystyki bazy danych (rozmiar w bajtach, ilość zdefiniowanych klas/sal/nauczycieli wyrażona liczbą, np. `classesCount: 5`, bez ujawniania ich nazw własnych).
-4. Użytkownik ma pełną kontrolę nad dziennikiem diagnostycznym: może go w każdej chwili przeglądać w zakładce *Statystyki i Dziennik*, wyczyścić jednym kliknięciem lub pobrać w celu przekazania autorom w celu usunięcia błędów działania programu.
+1. **Privacy by Design**: Konstrukcja Aplikacji uniemożliwia Autorowi lub podmiotom trzecim wgląd w dane wprowadzane przez użytkownika. Żadne dane osobowe wprowadzane do programu nie są przesyłane przez sieć na serwer zewnętrzny.
+2. **Administrator Danych**: Administratorem danych osobowych w rozumieniu Ogólnego Rozporządzenia o Ochronie Danych (RODO) wprowadzanych do programu (np. nazwisk nauczycieli, uczniów czy klas) jest **wyłącznie użytkownik końcowy** (np. szkoła, dyrektor, wyznaczony pracownik układający plan lekcji lub osoba fizyczna).
+3. **Brak Powierzenia Przetwarzania**: Autor Aplikacji nie jest podmiotem przetwarzającym dane (procesorem) w rozumieniu RODO, ponieważ nie ma żadnego technicznego ani fizycznego dostępu do wprowadzanych przez użytkownika danych.
+4. Pliki aplikacji są pobierane z serwera hostingowego (GitHub Pages); dostawca hostingu może rejestrować adres IP w logach serwera. Nie dotyczy to danych wprowadzanych do programu.
 
 ---
 
-## § 5. Wyłączenie Odpowiedzialności
+## § 5. Dziennik Diagnostyki i Błędów (Error Log)
 
-1. Aplikacja jest dostarczana w stanie „takim, jaki jest” (ang. *as is*), bez jakichkolwiek gwarancji, wyraźnych lub dorozumianych.
-2. Autorzy Aplikacji nie ponoszą odpowiedzialności za:
-   - Utratę danych spowodowaną awarią urządzenia użytkownika, wyczyszczeniem pamięci przeglądarki, działaniem oprogramowania antywirusowego lub reinstalacją systemu,
-   - Błędy w ułożonym planie lekcji lub ewentualne konflikty organizacyjne w szkole powstałe w wyniku korzystania z programu,
-   - Brak kompatybilności z określonymi wersjami przeglądarek lub systemów operacyjnych.
-3. Rekomenduje się regularne pobieranie kopii zapasowej planu lekcji (plik eksportu struktury planu) na zewnętrzny nośnik danych.
+1. Aplikacja posiada wbudowany, lokalny **Dziennik Diagnostyki i Błędów**, ułatwiający diagnozowanie problemów z instalacją i działaniem programu.
+2. **Zasada Pełnej Anonimizacji (RODO Compliant)**: Dziennik błędów oraz funkcja eksportu logu diagnostycznego **nie rejestrują ani nie eksportują żadnych danych wprowadzonych przez użytkownika**.
+3. **Zakres Zbieranych Danych Diagnostycznych**: Zapisowi i eksportowi podlegają wyłącznie techniczne parametry systemu (komunikaty błędów silnika JavaScript, stos wywołań, User Agent, rozdzielczość ekranu, status sieciowy i PWA oraz zanonimizowane liczbowe statystyki bazy danych bez ujawniania nazw własnych).
+4. Użytkownik ma pełną kontrolę nad dziennikiem diagnostycznym: może go w każdej chwili przeglądać, wyczyścić lub pobrać w celu przekazania Autorowi.
 
 ---
 
-## § 6. Kontakt i Zgłaszanie Błędów
+## § 6. Wyłączenie Odpowiedzialności
 
-Wszelkie uwagi, zapytania oraz zanonimizowane raporty diagnostyczne ułatwiające rozwój systemu można zgłaszać pod adresem e-mail: **KrzJur@gmail.com** lub bezpośrednio poprzez zakładkę wydań w repozytorium GitHub.
+1. Aplikacja jest dostarczana w stanie „takim, jakim jest” (ang. *as is*), bez jakichkolwiek gwarancji, wyraźnych lub dorozumianych.
+2. Autor Aplikacji nie ponosi odpowiedzialności za utratę danych spowodowaną awarią urządzenia użytkownika, wyczyszczeniem pamięci przeglądarki lub błędami w ułożonym planie lekcji.
+3. Rekomenduje się regularne pobieranie kopii zapasowej planu lekcji na zewnętrzny nośnik danych.
+
+---
+
+## § 7. Kontakt i Zgłaszanie Błędów
+
+Wszelkie uwagi, zapytania oraz zanonimizowane raporty diagnostyczne ułatwiające rozwój systemu można zgłaszać pod adresem e-mail: **kjureczek@proton.me** lub poprzez zakładkę wydań w repozytorium GitHub.

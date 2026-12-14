@@ -115,4 +115,22 @@ describe('qrPlanService', () => {
     expect(htmlWithValidQr).toContain('<img src="data:image/png;base64,');
     expect(htmlWithValidQr).toContain('alt="&lt;img src=x onerror=alert(1)&gt;"');
   });
+
+  it('zawiera na kartach QR dopisek o działaniu w przeglądarce z zapisanym planem i nie używa obcej domeny bez window', async () => {
+    const classConfigs = await generateClassesQrConfigs(mockAppState);
+    for (const tpl of ['cards_6', 'cards_12', 'stickers_door'] as const) {
+      const html = generateQrPrintHtml(classConfigs, tpl, mockAppState);
+      expect(html).toContain('Działa w przeglądarce, w której zapisano plan');
+    }
+
+    const originalWindow = globalThis.window;
+    try {
+      Object.defineProperty(globalThis, 'window', { value: undefined, configurable: true });
+      const relativeUrl = buildMobilePlanUrl('class', 'c1', '2026_2027');
+      expect(relativeUrl).toBe('?view=mobile_plan&type=class&id=c1&yk=2026_2027');
+      expect(relativeUrl).not.toContain('saleplan.pro');
+    } finally {
+      Object.defineProperty(globalThis, 'window', { value: originalWindow, configurable: true });
+    }
+  });
 });

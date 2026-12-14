@@ -5,6 +5,25 @@ Projekt stosuje konwencję wersjonowania semantycznego (SemVer) oraz standardy d
 
 ---
 
+## [3.17.1] — 2026-12-14
+### 🔒 Naprawa Kodów QR (Brak Danych Demo), Rzeczywista Akceptacja Regulaminu z `TERMS_VERSION`, Ujednolicenie Licencji i Audyt Dev
+
+#### Bezpieczeństwo i Poprawki:
+*   **P1 — Kody QR nie otwierają już danych demonstracyjnych na urządzeniach bez zapisanego planu (`src/App.tsx`, `src/services/qrPlanService.ts`, `src/components/EksportIRaporty.tsx`)**:
+    *   W trybie `?view=mobile_plan` aplikacja rozróżnia brak klucza `APP_STATE` w pamięci przeglądarki od stanu zapisanego przez użytkownika i zamiast widoku `MobilePlanViewer` z danymi demo prezentuje czytelny komunikat na telefonie z przyciskiem powrotu do programu.
+    *   W `buildMobilePlanUrl` zastąpiono statyczną domenę w gałęzi bez `window` ścieżką względną z uwzględnieniem `yearKey`.
+    *   W `EksportIRaporty.tsx` zaktualizowano opis funkcji oraz dodano ostrzeżenie o działaniu kodów QR wyłącznie w przeglądarce/profilu z zapisanym planem; na wydrukach A4 (`generateQrPrintHtml`) dodano stosowny dopisek przechodzący przez `escapeHtml`.
+    *   <!-- Pomysł na przyszłość (wariant rozszerzony QR): kod QR ze skompresowaną migawką planu pojedynczej klasy w adresie URL albo eksport statycznego pliku HTML/PDF dla klasy działającego niezależnie między urządzeniami. -->
+*   **P2 — Rzeczywista akceptacja regulaminu i osobne wersjonowanie dokumentów (`src/components/TermsModal.tsx`, `src/App.tsx`, `src/constants/legal.ts`)**:
+    *   Pole oświadczenia w `TermsModal` startuje jako odznaczone (`useState(false)`), przycisk akceptacji posiada atrybuty `disabled` / `aria-disabled`, stan wizualnie nieaktywny, podpowiedź tekstową oraz strażnik w handlerze, a przycisk zamknięcia (`✕`) jest widoczny wyłącznie w trybie `isReviewMode`.
+    *   Wprowadzono stałą `TERMS_VERSION = '2026-12-14'` niezależną od `CURRENT_VERSION` aplikacji (`3.17.1`), zapisywaną w payloadzie akceptacji (`termsVersion`) i wymuszającą jednorazową ponowną akceptację przy zmianie dokumentów prawnych lub braku pola `termsVersion`.
+*   **P3 — Ujednolicenie dokumentów prawnych (`REGULAMIN`, `LICENSE`, `TermsModal.tsx`, `OProgramie.tsx`, `README.md`, `Changelog.tsx`)**:
+    *   Wprowadzono we wszystkich dokumentach i interfejsie jednolitą nazwę licencji **„Darmowa Licencja Szkolno-Prywatna (Zastrzeżona)”** (EN: *Free School and Private Use License (Proprietary)*), wspólny zakres (bezpłatny użytek szkolny oraz prywatny/domowy), jedyny adres kontaktowy `kjureczek@proton.me`, spójne oznaczenie autora (`mgr Krzysztof Jureczek`), poprawioną pisownię w `LICENSE` (`jakiejkolwiek`) oraz jedno zdanie w §4 RODO o logach IP serwera hostingowego GitHub Pages.
+*   **P4 — Aktualizacja narzędzi deweloperskich i testy regresyjne (`package-lock.json`, `TermsModal.test.tsx`, `App.test.tsx`, `qrPlanService.test.ts`)**:
+    *   Zaktualizowano łańcuch `eslint` / `@typescript-eslint/*` / `minimatch` / `cross-spawn` poleceniem `npm audit fix` do **0 podatności** przy zachowaniu lokalnego pakietu `xlsx` (`vendor/xlsx-0.20.3.tgz`) oraz dodano testy regresyjne dla P1–P3.
+
+---
+
 ## [3.17.0] — 2026-11-21
 ### 🏗️ Szablony Struktury Szkoły v2, Selekcja Pojedynczych Elementów, Wspólny Awans Klas (I–VIII / Rzymskie), Normalizacja Referencji, Ochrona RODO i Wspólny Modal Potwierdzeń
 

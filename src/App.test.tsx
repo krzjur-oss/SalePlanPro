@@ -25,6 +25,7 @@ import {
 } from './lib/crypto';
 import { resetStoragePersistFlag } from './services/persistence';
 import { resetConfirmDialogQueue } from './services/confirmDialog';
+import { TERMS_VERSION } from './constants/legal';
 
 describe('App Smoke & Security State Tests', () => {
   beforeEach(async () => {
@@ -32,12 +33,16 @@ describe('App Smoke & Security State Tests', () => {
     resetStoragePersistFlag();
     localStorage.clear();
     sessionStorage.clear();
+    window.history.pushState({}, '', '/');
     removeStorageEncryptionMeta();
     lockSession();
     await clearAllStorage();
     vi.restoreAllMocks();
-    localStorage.setItem(STORAGE_KEYS.TERMS_ACCEPTED, JSON.stringify({ accepted: true, version: '3.12.0' }));
-    localStorage.setItem(STORAGE_KEYS.LAST_SEEN_VERSION, '3.12.0');
+    localStorage.setItem(
+      STORAGE_KEYS.TERMS_ACCEPTED,
+      JSON.stringify({ accepted: true, version: '3.17.1', termsVersion: TERMS_VERSION })
+    );
+    localStorage.setItem(STORAGE_KEYS.LAST_SEEN_VERSION, '3.17.1');
   });
 
   it('renders App cleanly in unencrypted mode (smoke test)', async () => {
@@ -517,6 +522,80 @@ describe('App Smoke & Security State Tests', () => {
       expect(meta.schedData).toBeUndefined();
       expect(meta.key).toBeDefined();
     }
+  });
+
+  it('P1: przy ?view=mobile_plan i pustym storage pokazuje komunikat o braku danych zamiast danych demo', async () => {
+    window.history.pushState({}, '', '/?view=mobile_plan&type=class&id=nonexistent');
+
+    render(<App />);
+
+    const missingNotice = await screen.findByTestId('mobile-plan-missing');
+    expect(missingNotice).toBeDefined();
+    expect(within(missingNotice).getByText(/Ten plan nie jest dostępny na tym urządzeniu/i)).toBeDefined();
+    expect(screen.queryByText(/Szkoła Podstawowa nr 15 w Warszawie/i)).toBeNull();
+
+    const backBtn = within(missingNotice).getByRole('button', { name: /Przejdź do programu/i });
+    fireEvent.click(backBtn);
+
+    await waitFor(() => {
+      expect(window.location.search).not.toContain('view=mobile_plan');
+      expect(screen.queryByTestId('mobile-plan-missing')).toBeNull();
+    });
+  });
+
+  it('P1: przy ?view=mobile_plan i zapisanym APP_STATE z własną szkołą renderuje widok mobilny planu', async () => {
+    const customAppState = {
+      yearKey: 'y_2026_2027',
+      yearLabel: '2026/2027',
+      school: { name: 'Liceum Testowe QR', short: 'LTQ' },
+      hours: ['1'],
+      timeslots: [{ num: 1, start: '08:00', end: '08:45' }],
+      classes: [],
+      teachers: [],
+      subjects: [],
+      homerooms: {},
+      planLekcji: {
+        classes: [{ id: 'c_custom', name: '1A', group: '1A' }],
+        teachers: [],
+        rooms: [],
+        subjects: [],
+        assignments: [],
+        lessons: {},
+        hours: [{ num: 1, start: '08:00', end: '08:45' }]
+      },
+      dyzury: { miejsca: [], przerwy: [], harmonogram: {}, settings: { autoBalance: true, maxPerTeacher: 2, excludeTeachers: [] } }
+    };
+    await setStorageItem(STORAGE_KEYS.APP_STATE, customAppState);
+    await setStorageItem(STORAGE_KEYS.SCHED_DATA, {});
+
+    window.history.pushState({}, '', '/?view=mobile_plan&type=class&id=c_custom');
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Liceum Testowe QR/i)).toBeDefined();
+      expect(screen.queryByTestId('mobile-plan-missing')).toBeNull();
+    });
+  });
+
+  it('P2: payload akceptacji bez termsVersion otwiera okno regulaminu ponownie, a aktualny termsVersion nie', async () => {
+    localStorage.setItem(STORAGE_KEYS.TERMS_ACCEPTED, JSON.stringify({ accepted: true, version: '3.17.0' }));
+    const firstRender = render(<App />);
+
+    const modalHeading = await screen.findByText(/Regulamin i Licencja Użytkowania/i);
+    expect(modalHeading).toBeDefined();
+    firstRender.unmount();
+
+    localStorage.setItem(
+      STORAGE_KEYS.TERMS_ACCEPTED,
+      JSON.stringify({ accepted: true, version: '3.17.0', termsVersion: TERMS_VERSION })
+    );
+    render(<App />);
+
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 50));
+    });
+    expect(screen.queryByText(/Regulamin i Licencja Użytkowania/i)).toBeNull();
   });
 });
 
