@@ -5,6 +5,33 @@ Projekt stosuje konwencję wersjonowania semantycznego (SemVer) oraz standardy d
 
 ---
 
+## [3.18.0] — 2026-12-20
+### 🖥️ Stabilizacja i Optymalizacja Trybu Dwóch Ekranów (A1–A4)
+
+#### Poprawki i Usprawnienia:
+*   **A1 — Usunięcie pętli `HANDSHAKE ↔ ACK` i naprawa heartbeat (`src/components/CompanionWindowView.tsx`, `src/App.tsx`, `src/services/dualScreenService.ts`, `src/utils/validationSchemas.ts`)**:
+    *   Efekt subskrypcji w `CompanionWindowView` uruchamia się teraz dokładnie raz przy montowaniu (`useEffect(..., [])`), a `lastHeartbeat` przeniesiono do `useRef`, dzięki czemu odpowiedź `HANDSHAKE_ACK` nie powoduje już lawiny komunikatów `HANDSHAKE`.
+    *   Wprowadzono stały interwał `PING` co 3 s oraz odpowiedź `PONG` (bez pełnego stanu) z Okna 1; pełny stan jest wysyłany wyłącznie na `HANDSHAKE`.
+    *   Stan połączenia w Oknie 1 opiera się na ostatnim sygnale z Ekranu 2 (`lastCompanionSeenAt` w refie, stanie i `sessionStorage`), a `COMPANION_CLOSED` natychmiast oznacza Ekran 2 jako nieaktywny — odświeżenie (F5) Okna 1 nie powoduje migotania trybu.
+    *   Dodano pole `rev?: number` do `DualScreenMessage` i `DualScreenMessageSchema`; Okno 2 odrzuca przestarzałe komunikaty z `rev < lastAcceptedRevRef.current` (poza `HANDSHAKE_ACK`), zachowując porównanie `timestamp` wyłącznie jako rezerwę.
+*   **A2 — Okno towarzyszące nie jest „drugim pisarzem” (`src/App.tsx`, `src/components/CompanionWindowView.tsx`)**:
+    *   Przeniesiono `isCompanionMode` przed wszystkie efekty w `App.tsx` i pominięto w trybie `?mode=companion` inicjalizację migracji `initStorage`, subskrypcję `multiTabStateService`, debounced autosave, zapis przy zmianie zakładki, `flushNow` / `writeSyncMirror`, `pushAutosaveVersion`, `setBeforeLockHook`, synchronizację archiwum/snapshotów/dziennika/wariantów oraz interwały wykrywania ekranów.
+    *   Usunięto z `CompanionWindowView.tsx` wszystkie bezpośrednie zapisy do bazy (`setStorageItem`, `persistAppStateAndSchedWithConflictCheck`) oraz efekty uboczne z updaterów `setState` (obliczanie stanu przez `appStateRef` / `planVariantsRef`).
+    *   W Oknie 1 obsługa `UPDATE_LESSONS`, `UPDATE_SCHED_DATA`, `UPDATE_DUTIES` i `ASSIGN_ROOM_CLICK` przechodzi przez standardową zmianę stanu i autozapis z kontrolą rewizji (bez bezpośredniego `setStorageItem` i bez `forceOverwrite: true`).
+*   **A3 — Wykrywanie i otwieranie drugiego ekranu (`src/services/dualScreenService.ts`)**:
+    *   Usunięto fałszywą heurystykę szerokości `>= 2560`; gdy obecne jest `screen.isExtended`, aplikacja ufa wyłącznie tej wartości. Heurystyka pozostaje wyłącznie jako ostateczna rezerwa dla przeglądarek bez `isExtended` przy ekranach łączonych ultrawide (`width >= 3000` i proporcje `>= 3:1`).
+    *   W `openCompanionWindow` najpierw synchronicznie wywoływane jest `window.open(...)` (przed `await getScreenDetails()`), aby uniknąć blokady pop-upów po monicie o uprawnienia, a następnie przenoszenie przez `moveTo` / `resizeTo`.
+    *   Dodano nasłuch zdarzenia `screenschange` na obiekcie `ScreenDetails` (rezerwa interwałowa obniżona do 15 s) oraz zapamiętywanie etykiety docelowego monitora w `localStorage` (`saleplan_companion_screen_label`).
+*   **A4 — Niezależna nawigacja Ekranu 2 i „Śledź Ekran 1” (`src/components/CompanionWindowView.tsx`, `src/App.tsx`, `src/services/dualScreenService.ts`, `src/utils/validationSchemas.ts`)**:
+    *   Dodano stan `followMaster` zapisywany w `localStorage` (`saleplan_companion_follow_master`, domyślnie `true`) oraz przełącznik **„Śledź Ekran 1”** w nagłówku Ekranu 2.
+    *   Ręczne kliknięcie zakładki na Ekranie 2 wyłącza `followMaster`; `STATE_SYNC` nigdy nie zmienia zakładki i nie przenosi już pola `currentTab`, a `TAB_CHANGE` przełącza zakładkę wyłącznie przy aktywnym śledzeniu.
+    *   Dodano komunikat `REQUEST_TAB`, na który Okno 1 odpowiada aktualnym `TAB_CHANGE` po ponownym włączeniu śledzenia.
+*   **Testy i jakość kodu**:
+    *   Dodano testy Vitest: `CompanionHandshake.test.tsx`, `CompanionNoWrites.test.tsx`, `dualScreenService.test.ts` oraz `CompanionNavigation.test.tsx`.
+    *   Liczba użyć `any` w projekcie spadła poniżej limitu budżetu (`178 / 181`).
+
+---
+
 ## [3.17.1] — 2026-12-14
 ### 🔒 Naprawa Kodów QR (Brak Danych Demo), Rzeczywista Akceptacja Regulaminu z `TERMS_VERSION`, Ujednolicenie Licencji i Audyt Dev
 

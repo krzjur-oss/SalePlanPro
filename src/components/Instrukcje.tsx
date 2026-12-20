@@ -515,7 +515,7 @@ export default function Instrukcje() {
       title: '🖥️🖥️ Inteligentny Tryb Dwóch Ekranów (Dual-Screen Workspace)',
       shortTitle: 'Dwa Ekrany',
       icon: <Monitor size={18} />,
-      badge: 'v3.9.5',
+      badge: 'v3.18.0',
       badgeColor: 'bg-indigo-100 text-indigo-800 border-indigo-200',
       description: 'Optymalizacja pracy na stanowiskach wielomonitorowych: automatyczne wykrywanie konfiguracji wielu ekranów, dynamiczne Okno Towarzyszące i bieżąca synchronizacja.',
       steps: [
@@ -544,6 +544,20 @@ export default function Instrukcje() {
           points: [
             'Komunikacja odbywa się bezpośrednio w pamięci przeglądarki za pośrednictwem natywnego kanału BroadcastChannel (Same-Origin).',
             'Każda zmiana wprowadzona w oknie głównym lub w oknie towarzyszącym natychmiast aktualizuje stan w obu oknach oraz bazę IndexedDB bez przeładowywania stron.'
+          ]
+        },
+        {
+          title: 'Presety układów, wspólny fokus i skróty klawiaturowe',
+          description: 'Szybkie przełączanie konfiguracji stanowiska dwumonitorowego:',
+          points: [
+            'Menu presetów przy przycisku „2 Ekrany”: Układanie planu (Plan Klas | Matryca Sal), Plan sal (Plan Sal | Plan Klas), Dyżury (Dyżury | Plan Klas), Prezentacja (widok roboczy | Płachta) oraz Swobodny (niezależne zakładki).',
+            'Wspólny fokus (FOCUS_CHANGE): wybór klasy lub przydziału na jednym ekranie podświetla i przewija do tego samego elementu na drugim.',
+            'Kolorowanie przed kliknięciem: po wybraniu lekcji z puli Ekran 2 oznacza sloty jako wolne (zielony), zajęty nauczyciel (żółty), zajęta klasa (czerwony), zajęta sala (fioletowy) lub niedostępny (szary).',
+            'Oznaczenie okien: stała cienka ramka i plakietki „Ekran 1” (indygo) oraz „Ekran 2” (bursztynowa) ułatwiają orientację.',
+            'Skrót Alt+2: przywołuje Okno Towarzyszące (Ekran 2).',
+            'Skrót Alt+1: przenosi fokus na główne okno (Ekran 1).',
+            'Skrót Alt+Shift+2: zamyka Ekran 2 i wraca do trybu jednego ekranu.',
+            'Tryb bezpieczny przy utracie połączenia: gdy Ekran 2 straci sygnał heartbeat („Łączenie…”), przechodzi w tryb tylko do odczytu do czasu przywrócenia połączenia.'
           ]
         }
       ]

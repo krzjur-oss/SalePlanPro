@@ -30,11 +30,24 @@ export default function Changelog() {
 
   const versions: Version[] = [
     {
+      version: 'v3.18.0',
+      date: '20 grudnia 2026',
+      title: 'Stabilizacja Trybu Dwóch Ekranów: Brak Pętli Handshake, Jeden Pisarz Bazy, Poprawione Wykrywanie Monitorów oraz Niezależna Nawigacja „Śledź Ekran 1”',
+      description: 'Wydanie v3.18.0 realizuje etapy A1–A4 naprawy i optymalizacji trybu dwóch ekranów. Wyeliminowano pętlę HANDSHAKE ↔ ACK i wprowadzono lekki heartbeat PING/PONG oparty na refach oraz numerach rewizji rev, dzięki czemu odświeżenie Okna 1 nie powoduje migotania. Okno towarzyszące (?mode=companion) zostało całkowicie odcięte od zapisów do bazy i subskrypcji wielokartowych — wszystkie zmiany płyną jako intencje do Okna 1 i przechodzą przez standardowy autozapis z kontrolą rewizji. Usunięto fałszywą heurystykę szerokości 2560 px przy wykrywaniu monitorów, przeniesiono window.open przed getScreenDetails() i dodano zapamiętywanie etykiety monitora oraz listener screenschange. Wprowadzono niezależną nawigację na Ekranie 2 z trwałym przełącznikiem „Śledź Ekran 1” i nowym komunikatem REQUEST_TAB.',
+      badge: 'Najnowsza',
+      changes: [
+        { type: 'fix', text: 'Usunięcie pętli HANDSHAKE ↔ ACK i naprawa heartbeat (CompanionWindowView.tsx, App.tsx, dualScreenService.ts, validationSchemas.ts): Efekt komunikacji montuje się raz ([]), lastHeartbeat przeniesiono do useRef, co 3 s wysyłany jest PING z odpowiedzią PONG bez pełnego stanu, a stan połączenia w Oknie 1 wynika z lastCompanionSeenAt (zapisywanego w sessionStorage). Dodano weryfikację kolejności po polu rev.', badgeText: 'Etap A1' },
+        { type: 'security', text: 'Okno towarzyszące bez bezpośrednich zapisów do bazy (App.tsx, CompanionWindowView.tsx): Przeniesienie isCompanionMode przed wszystkie efekty i pominięcie zapisów, migracji, luster localStorage, autozapisu oraz subskrypcji wielokartowej w oknie pomocniczym. Usunięcie setStorageItem i forceOverwrite z ścieżki komunikacji dwuekranowej.', badgeText: 'Etap A2' },
+        { type: 'improvement', text: 'Wykrywanie i otwieranie drugiego monitora (dualScreenService.ts): Usunięcie heurystyki >= 2560 px (zaufanie do screen.isExtended, rezerwa tylko dla ultrawide >= 3000 px i proporcji >= 3:1), synchroniczne window.open przed await getScreenDetails(), obsługa screenschange z rezerwą 15 s oraz zapamiętywanie etykiety monitora w localStorage.', badgeText: 'Etap A3' },
+        { type: 'feature', text: 'Niezależna nawigacja Ekranu 2 i „Śledź Ekran 1” (CompanionWindowView.tsx, App.tsx, dualScreenService.ts, validationSchemas.ts): Dodano przełącznik „Śledź Ekran 1” (localStorage), usunięto currentTab z STATE_SYNC, zablokowano nadpisywanie zakładki przez STATE_SYNC oraz dodano komunikat REQUEST_TAB.', badgeText: 'Etap A4' }
+      ]
+    },
+    {
       version: 'v3.17.1',
       date: '14 grudnia 2026',
       title: 'Bezpieczna Obsługa Kodów QR Bez Danych Demo, Rzeczywista Akceptacja Regulaminu z Wersjonowaniem Dokumentów, Ujednolicenie Licencji oraz Aktualizacja Narzędzi Dev',
       description: 'Wydanie naprawcze v3.17.1 usuwa cztery potwierdzone audytem problemy. W widoku mobilnym (?view=mobile_plan) aplikacja wykrywa brak zapisanego stanu użytkownika w pamięci przeglądarki i zamiast danych demonstracyjnych prezentuje czytelny komunikat z powrotem do programu, a karty QR i moduł eksportu jasno informują o działaniu w obrębie tej samej przeglądarki. W oknie regulaminu usunięto domyślne zaznaczenie zgody oraz obejście przyciskiem zamknięcia, dodano blokadę przycisku i osobną stałą TERMS_VERSION (2026-12-14) wymuszającą ponowną akceptację przy zmianie dokumentów prawnych. Ujednolicono treść REGULAMIN, LICENSE, README.md, TermsModal oraz OProgramie pod jedną nazwą „Darmowa Licencja Szkolno-Prywatna (Zastrzeżona)” z jedynym adresem kontaktowym kjureczek@proton.me i klauzulą GitHub Pages w §4 RODO, a także zaktualizowano narzędzia developerskie ESLint do 0 podatności npm audit.',
-      badge: 'Najnowsza',
+      badge: 'Stabilna',
       changes: [
         { type: 'fix', text: 'Bezpieczny tryb kodów QR na urządzeniach bez zapisanego planu (App.tsx, qrPlanService.ts, EksportIRaporty.tsx): Wykrywanie braku APP_STATE w storage i wyświetlanie czytelnego komunikatu zamiast danych demonstracyjnych; usunięcie statycznej domeny spoza hosta z buildMobilePlanUrl oraz dodanie informacji o lokalnym zakresie działania na wydrukach QR i w interfejsie eksportu.', badgeText: 'Kody QR & Mobile' },
         { type: 'security', text: 'Rzeczywista akceptacja regulaminu i wersjonowanie dokumentów (TermsModal.tsx, App.tsx, legal.ts): Domyślnie odznaczony checkbox, aktywna blokada disabled/aria-disabled przycisku akceptacji, brak obejścia przez przycisk zamknięcia oraz osobna stała TERMS_VERSION (2026-12-14) niezależna od CURRENT_VERSION aplikacji.', badgeText: 'Zgoda & TERMS_VERSION' },

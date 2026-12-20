@@ -76,7 +76,7 @@ describe('TermsModal & Spójność Dokumentów Prawnych (P2 + P3)', () => {
 
     render(<OProgramie />);
     expect(screen.getAllByText(new RegExp(TERMS_VERSION)).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('v3.17.1')).toBeDefined();
+    expect(screen.getByText('v3.18.0')).toBeDefined();
   });
 
   it('P3: dokumenty prawne i interfejs używają wyłącznie e-maila kjureczek@proton.me i nie zawierają WLDE ani starych nazw licencji', () => {

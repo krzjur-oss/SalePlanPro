@@ -541,21 +541,211 @@ export const DualScreenMessageTypeSchema = z.enum([
   'CREATE_VARIANT',
   'SWITCH_VARIANT',
   'UPDATE_LESSONS',
-  'UPDATE_ASSIGNMENTS',
   'UPDATE_SCHED_DATA',
   'UPDATE_DUTIES',
   'SELECT_LESSON_POOL',
-  'CLEAR_ROOM_SCHEDULE',
+  'REQUEST_TAB',
+  'REQUEST_SYNC',
+  'COMMAND',
+  'COMMAND_RESULT',
+  'FOCUS_CHANGE',
+  'APPLY_PRESET',
   'PING',
   'PONG'
 ]);
 
-export const DualScreenMessageSchema = z.object({
-  type: DualScreenMessageTypeSchema,
-  payload: z.unknown().optional(),
+const RecordKeyDiffSchema = z.object({
+  set: z.record(z.string(), z.unknown()).default({}),
+  deleted: z.array(z.string()).default([]),
+});
+
+const DualScreenBaseFields = {
   timestamp: z.number(),
   version: z.number().optional(),
+  rev: z.number().optional(),
+  baseRev: z.number().optional(),
+  schemaVersion: z.number().optional(),
+};
+
+export const DualScreenStateSyncPayloadSchema = z.object({
+  appState: z.record(z.string(), z.unknown()).optional(),
+  schedData: z.record(z.string(), z.unknown()).optional(),
+  activeVariant: z.unknown().nullable().optional(),
+  planVariants: z.array(z.unknown()).optional(),
+  currentTab: z.string().optional(),
 }).passthrough();
+
+export const DualScreenTabChangePayloadSchema = z.object({
+  tab: z.string().min(1),
+});
+
+export const DualScreenHighlightPayloadSchema = z.object({
+  dayIdx: z.number().optional(),
+  hourIdx: z.number().optional(),
+  classId: z.string().nullable().optional(),
+  className: z.string().optional(),
+  subjectId: z.string().optional(),
+  subjectName: z.string().optional(),
+  subjectShort: z.string().optional(),
+  teacherAbbr: z.string().optional(),
+  currentRoomName: z.string().optional(),
+  isDragging: z.boolean().optional(),
+}).passthrough();
+
+export const DualScreenAssignRoomPayloadSchema = z.object({
+  dayIdx: z.number().int().nonnegative(),
+  hourIdx: z.number().int().nonnegative(),
+  classId: z.string().optional(),
+  roomId: z.string().min(1),
+  roomName: z.string().optional(),
+});
+
+export const DualScreenCreateVariantPayloadSchema = z.object({
+  variant: z.object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+  }).passthrough(),
+  activateImmediately: z.boolean().optional(),
+});
+
+export const DualScreenSwitchVariantPayloadSchema = z.object({
+  variantId: z.string().min(1),
+});
+
+export const DualScreenUpdateLessonsPayloadSchema = z.object({
+  lessons: z.record(z.string(), z.unknown()).optional(),
+  diff: RecordKeyDiffSchema.optional(),
+}).refine((val) => Boolean(val.lessons || val.diff), {
+  message: 'UPDATE_LESSONS wymaga pola lessons lub diff.',
+});
+
+export const DualScreenUpdateSchedDataPayloadSchema = z.object({
+  schedData: z.record(z.string(), z.unknown()).optional(),
+  diff: RecordKeyDiffSchema.optional(),
+}).refine((val) => Boolean(val.schedData || val.diff), {
+  message: 'UPDATE_SCHED_DATA wymaga pola schedData lub diff.',
+});
+
+export const DualScreenUpdateDutiesPayloadSchema = z.object({
+  dyzury: z.unknown().optional(),
+  appState: z.record(z.string(), z.unknown()).optional(),
+}).refine((val) => val.dyzury !== undefined || val.appState !== undefined, {
+  message: 'UPDATE_DUTIES wymaga pola dyzury lub appState.',
+});
+
+export const DualScreenSelectPoolPayloadSchema = z.object({
+  assignmentId: z.string().min(1),
+  classId: z.string().min(1),
+  className: z.string().optional(),
+  subjectId: z.string().optional(),
+  subjectName: z.string().optional(),
+  subjectShort: z.string().optional(),
+  subjectColor: z.string().optional(),
+  teacherAbbr: z.string().optional(),
+  totalHours: z.number().optional(),
+  remainingHours: z.number().optional(),
+}).passthrough();
+
+export const DualScreenCommandPayloadSchema = z.discriminatedUnion('action', [
+  z.object({
+    commandId: z.string().min(1),
+    action: z.literal('PLACE_LESSON'),
+    classId: z.string().min(1),
+    dayIdx: z.number().int().min(0).max(6),
+    hourIdx: z.number().int().min(0).max(20),
+    assignmentId: z.string().min(1),
+    allowOverwrite: z.boolean().optional(),
+    allowConflict: z.boolean().optional(),
+  }),
+  z.object({
+    commandId: z.string().min(1),
+    action: z.literal('REMOVE_LESSON'),
+    cellKey: z.string().min(1),
+  }),
+  z.object({
+    commandId: z.string().min(1),
+    action: z.literal('ASSIGN_ROOM'),
+    classId: z.string().optional(),
+    dayIdx: z.number().int().min(0).max(6),
+    hourIdx: z.number().int().min(0).max(20),
+    roomId: z.string().min(1),
+    roomName: z.string().optional(),
+  }),
+]);
+
+export const DualScreenCommandResultPayloadSchema = z.object({
+  commandId: z.string().min(1),
+  ok: z.boolean(),
+  error: z.string().optional(),
+  rev: z.number().optional(),
+});
+
+export const DualScreenFocusChangePayloadSchema = z.object({
+  kind: z.enum(['class', 'teacher', 'room', 'lesson']),
+  id: z.string().min(1),
+});
+
+export const DualScreenApplyPresetPayloadSchema = z.object({
+  presetId: z.enum(['ukladanie', 'plan_sal', 'dyzury', 'prezentacja', 'swobodny']),
+  companionTab: z.string().nullable().optional(),
+  followMaster: z.boolean().optional(),
+});
+
+const DUAL_SCREEN_MAX_FULL_BYTES = 5 * 1024 * 1024;
+const DUAL_SCREEN_MAX_CONTROL_BYTES = 64 * 1024;
+
+function getDualScreenSerializedLength(val: unknown): number {
+  try {
+    const s = JSON.stringify(val) ?? '';
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : s.length * 2;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+const FULL_SIZE_MESSAGE_TYPES = new Set([
+  'HANDSHAKE_ACK',
+  'STATE_SYNC',
+  'UPDATE_LESSONS',
+  'UPDATE_SCHED_DATA',
+  'UPDATE_DUTIES',
+  'CREATE_VARIANT',
+]);
+
+export const DualScreenMessageSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('HANDSHAKE'), payload: z.unknown().optional(), ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('HANDSHAKE_ACK'), payload: DualScreenStateSyncPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('STATE_SYNC'), payload: DualScreenStateSyncPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('TAB_CHANGE'), payload: DualScreenTabChangePayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('PLAN_KLAS_HIGHLIGHT'), payload: DualScreenHighlightPayloadSchema.nullable().optional(), ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('ASSIGN_ROOM_CLICK'), payload: DualScreenAssignRoomPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('COMPANION_CLOSED'), payload: z.unknown().optional(), ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('CREATE_VARIANT'), payload: DualScreenCreateVariantPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('SWITCH_VARIANT'), payload: DualScreenSwitchVariantPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('UPDATE_LESSONS'), payload: DualScreenUpdateLessonsPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('UPDATE_SCHED_DATA'), payload: DualScreenUpdateSchedDataPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('UPDATE_DUTIES'), payload: DualScreenUpdateDutiesPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('SELECT_LESSON_POOL'), payload: DualScreenSelectPoolPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('REQUEST_TAB'), payload: z.unknown().optional(), ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('REQUEST_SYNC'), payload: z.object({ reason: z.string().optional(), localRev: z.number().nullable().optional() }).optional(), ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('COMMAND'), payload: DualScreenCommandPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('COMMAND_RESULT'), payload: DualScreenCommandResultPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('FOCUS_CHANGE'), payload: DualScreenFocusChangePayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('APPLY_PRESET'), payload: DualScreenApplyPresetPayloadSchema, ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('PING'), payload: z.unknown().optional(), ...DualScreenBaseFields }).passthrough(),
+  z.object({ type: z.literal('PONG'), payload: z.unknown().optional(), ...DualScreenBaseFields }).passthrough(),
+]).superRefine((msg, ctx) => {
+  const limit = FULL_SIZE_MESSAGE_TYPES.has(msg.type)
+    ? DUAL_SCREEN_MAX_FULL_BYTES
+    : DUAL_SCREEN_MAX_CONTROL_BYTES;
+  const size = getDualScreenSerializedLength(msg);
+  if (size > limit) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Komunikat ${msg.type} przekracza dozwolony rozmiar (${size} > ${limit} B).`,
+    });
+  }
+});
 
 export const StateMetaSchema = z.object({
   revision: z.number(),

@@ -9,12 +9,19 @@ import {
   AppState, SchedData, ClassRoom, PlanVariant, Hour 
 } from '../types';
 import { 
-  dualScreenService, DualScreenMessage, ScreenInteractionPayload 
+  dualScreenService,
+  DualScreenMessage,
+  ScreenInteractionPayload,
+  DualScreenCommandAction,
+  DualScreenCommandResultPayload,
+  FocusChangePayload,
+  ApplyPresetPayload,
+  acquireCompanionInstanceLock,
 } from '../services/dualScreenService';
+import { applyRecordDiff, diffRecordKeys, RecordKeyDiff } from '../utils/dualScreenDiff';
 import { 
-  STORAGE_KEYS, getStorageItemSync, setStorageItem 
+  STORAGE_KEYS, getStorageItemSync 
 } from '../services/dbStorage';
-import { persistAppStateAndSchedWithConflictCheck } from '../services/persistence';
 import { requestAlert } from '../services/confirmDialog';
 import { 
   isSportsFacility 
@@ -31,11 +38,13 @@ import OProgramie from './OProgramie';
 import { SalePlanLogoMark } from './SalePlanLogo';
 import { 
   Maximize2, Minimize2, RefreshCw, X, Monitor, Layers, 
-  Sparkles, Filter, Search, CheckCircle2, 
+  Sparkles, Filter, Search, CheckCircle2, AlertTriangle, 
   DoorOpen, Dumbbell, HeartPulse, Building2, Shield,
   Scan, ZoomIn, ZoomOut, RotateCcw, Printer, BarChart2,
-  Sliders, HelpCircle
+  Sliders, HelpCircle, Link2, Unlink2
 } from 'lucide-react';
+
+export const FOLLOW_MASTER_KEY = 'saleplan_companion_follow_master';
 
 interface CompanionWindowViewProps {
   initialAppState?: AppState;
@@ -89,17 +98,67 @@ export default function CompanionWindowView({
     return 'plan_klas';
   });
 
-  // Timestamp dla detekcji i odrzucania konfliktów (starszych wersji)
-  const lastSyncTimestampRef = useRef<number>(Date.now());
+  // Niezależna nawigacja Ekranu 2: czy podążać za aktywną zakładką Okna 1
+  const [followMaster, setFollowMaster] = useState<boolean>(() => {
+    try {
+      if (typeof localStorage === 'undefined') return true;
+      const saved = localStorage.getItem(FOLLOW_MASTER_KEY);
+      if (saved === 'false') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+  const followMasterRef = useRef<boolean>(followMaster);
+  followMasterRef.current = followMaster;
+
+  const updateFollowMaster = (next: boolean) => {
+    followMasterRef.current = next;
+    setFollowMaster(next);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(FOLLOW_MASTER_KEY, String(next));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleSelectCompanionTab = (tab: typeof activeCompanionTab) => {
+    setActiveCompanionTab(tab);
+    updateFollowMaster(false);
+  };
+
+  const handleToggleFollowMaster = () => {
+    const next = !followMasterRef.current;
+    updateFollowMaster(next);
+    if (next) {
+      dualScreenService.sendMessage({
+        type: 'REQUEST_TAB',
+        timestamp: Date.now()
+      });
+    }
+  };
+
+  // Timestamp oraz rewizja dla detekcji i odrzucania konfliktów (starszych wersji)
+  const lastSyncTimestampRef = useRef<number>(0);
+  const lastAcceptedRevRef = useRef<number>(0);
+  const localRevRef = useRef<number | null>(null);
 
   // Connection & Handshake status
   const [isConnectedToMaster, setIsConnectedToMaster] = useState(false);
-  const [lastHeartbeat, setLastHeartbeat] = useState(Date.now());
+  const isConnectedToMasterRef = useRef<boolean>(false);
+  isConnectedToMasterRef.current = isConnectedToMaster;
+  const [isDuplicateInstance, setIsDuplicateInstance] = useState(false);
+  const lastHeartbeatRef = useRef<number>(Date.now());
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Interaction / Live Slot highlight sent from Main Window
   const [highlightedSlot, setHighlightedSlot] = useState<ScreenInteractionPayload | null>(null);
+  const [focusedTarget, setFocusedTarget] = useState<FocusChangePayload | null>(null);
   const [lastAssignedRoomAlert, setLastAssignedRoomAlert] = useState<string | null>(null);
+  const [commandError, setCommandError] = useState<string | null>(null);
+  const commandSeqRef = useRef<number>(1);
 
   // Rooms Matrix Filter State
   const [filterGeneralRooms, setFilterGeneralRooms] = useState(true);
@@ -108,89 +167,151 @@ export default function CompanionWindowView({
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | 'all'>('all');
   const [roomSearchQuery, setRoomSearchQuery] = useState('');
 
-  const handleUpdateLessons = (newLessons: Record<string, any>) => {
-    setAppState(prev => {
-      const updated = {
-        ...prev,
-        planLekcji: {
-          ...prev.planLekcji,
-          lessons: newLessons
-        }
-      };
-      setStorageItem(STORAGE_KEYS.APP_STATE, updated);
-      const now = Date.now();
-      lastSyncTimestampRef.current = now;
-      dualScreenService.sendMessage({
-        type: 'UPDATE_LESSONS',
-        payload: { lessons: newLessons },
-        timestamp: now
-      });
-      return updated;
+  const appStateRef = useRef<AppState>(appState);
+  appStateRef.current = appState;
+  const schedDataRef = useRef<SchedData>(schedData);
+  schedDataRef.current = schedData;
+  const planVariantsRef = useRef<PlanVariant[]>(planVariants);
+  planVariantsRef.current = planVariants;
+
+  const handleUpdateLessons = (newLessons: AppState['planLekcji']['lessons']) => {
+    if (!isConnectedToMasterRef.current) return;
+    const prev = appStateRef.current;
+    const diff = diffRecordKeys(prev.planLekcji.lessons, newLessons);
+    if (!diff) return;
+    const updated: AppState = {
+      ...prev,
+      planLekcji: {
+        ...prev.planLekcji,
+        lessons: newLessons
+      }
+    };
+    appStateRef.current = updated;
+    setAppState(updated);
+    const now = Date.now();
+    lastSyncTimestampRef.current = now;
+    dualScreenService.sendMessage({
+      type: 'UPDATE_LESSONS',
+      payload: { diff },
+      timestamp: now
+    });
+  };
+
+  const handleSendCommand = (command: DualScreenCommandAction) => {
+    if (!isConnectedToMasterRef.current) return;
+    const commandId = `cmd_${Date.now()}_${commandSeqRef.current++}`;
+    dualScreenService.sendMessage({
+      type: 'COMMAND',
+      payload: {
+        ...command,
+        commandId,
+      },
+      timestamp: Date.now(),
     });
   };
 
   const handleChangeSchedData = (newSched: SchedData) => {
+    if (!isConnectedToMasterRef.current) return;
+    const prev = schedDataRef.current;
+    const diff = diffRecordKeys(
+      prev as Record<string, unknown>,
+      newSched as Record<string, unknown>
+    );
+    if (!diff) return;
+    schedDataRef.current = newSched;
     setSchedData(newSched);
-    persistAppStateAndSchedWithConflictCheck(appState, newSched, { forceOverwrite: true }).catch((err) => {
-      console.warn('Błąd zapisu planu sal w oknie towarzyszącym:', err);
-    });
     const now = Date.now();
     lastSyncTimestampRef.current = now;
     dualScreenService.sendMessage({
       type: 'UPDATE_SCHED_DATA',
-      payload: { schedData: newSched },
+      payload: { diff },
       timestamp: now
     });
   };
 
   const handleUpdateDuties = (newState: AppState | ((prev: AppState) => AppState)) => {
-    setAppState(prev => {
-      const next = typeof newState === 'function' ? newState(prev) : newState;
-      setStorageItem(STORAGE_KEYS.APP_STATE, next);
-      const now = Date.now();
-      lastSyncTimestampRef.current = now;
-      dualScreenService.sendMessage({
-        type: 'UPDATE_DUTIES',
-        payload: {
-          dyzury: next.dyzury,
-          appState: next
-        },
-        timestamp: now
-      });
-      return next;
+    if (!isConnectedToMasterRef.current) return;
+    const prev = appStateRef.current;
+    const next = typeof newState === 'function' ? newState(prev) : newState;
+    appStateRef.current = next;
+    setAppState(next);
+    const now = Date.now();
+    lastSyncTimestampRef.current = now;
+    dualScreenService.sendMessage({
+      type: 'UPDATE_DUTIES',
+      payload: {
+        dyzury: next.dyzury,
+      },
+      timestamp: now
     });
   };
 
   const handleUpdateSettings = (newState: AppState | ((prev: AppState) => AppState)) => {
-    setAppState(prev => {
-      const next = typeof newState === 'function' ? newState(prev) : newState;
-      setStorageItem(STORAGE_KEYS.APP_STATE, next);
-      const now = Date.now();
-      lastSyncTimestampRef.current = now;
-      dualScreenService.sendMessage({
-        type: 'STATE_SYNC',
-        payload: {
-          appState: next,
-          schedData,
-          activeVariant
-        },
-        timestamp: now
-      });
-      return next;
+    const prev = appStateRef.current;
+    const next = typeof newState === 'function' ? newState(prev) : newState;
+    appStateRef.current = next;
+    setAppState(next);
+    const now = Date.now();
+    lastSyncTimestampRef.current = now;
+    dualScreenService.sendMessage({
+      type: 'STATE_SYNC',
+      payload: {
+        appState: next,
+        schedData,
+        activeVariant
+      },
+      timestamp: now
     });
   };
 
   const handleVariantCreated = (newVariant: PlanVariant) => {
-    setPlanVariants(prev => {
-      const updated = [...prev, newVariant];
-      setStorageItem(STORAGE_KEYS.PLAN_VARIANTS, updated);
-      return updated;
-    });
+    const updated = [...planVariantsRef.current, newVariant];
+    planVariantsRef.current = updated;
+    setPlanVariants(updated);
   };
+
+  // Blokada pojedynczej instancji Ekranu 2 (Web Locks API)
+  useEffect(() => {
+    return acquireCompanionInstanceLock((acquired) => {
+      if (!acquired) {
+        setIsDuplicateInstance(true);
+      }
+    });
+  }, []);
+
+  // Skróty klawiaturowe na Ekranie 2: Alt+1 (Ekran 1), Alt+Shift+2 (zamknij Ekran 2)
+  useEffect(() => {
+    const handleCompanionKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if ((e.code === 'Digit1' || e.key === '1') && !e.shiftKey) {
+        e.preventDefault();
+        try {
+          window.opener?.focus();
+        } catch {
+          // ignore cross-window focus restriction
+        }
+      } else if ((e.code === 'Digit2' || e.key === '2' || e.key === '@') && e.shiftKey) {
+        e.preventDefault();
+        dualScreenService.sendMessage({
+          type: 'COMPANION_CLOSED',
+          timestamp: Date.now(),
+        });
+        window.close();
+      }
+    };
+    window.addEventListener('keydown', handleCompanionKeyDown);
+    return () => window.removeEventListener('keydown', handleCompanionKeyDown);
+  }, []);
 
   // ── DUAL SCREEN MESSAGING & SYNC ──
   useEffect(() => {
-    // 1. Initial Handshake to ask Master Window for latest live data
+    const markMasterAlive = () => {
+      lastHeartbeatRef.current = Date.now();
+      isConnectedToMasterRef.current = true;
+      setIsConnectedToMaster(true);
+    };
+
+    // 1. Initial Handshake to ask Master Window for latest live data (raz przy montowaniu)
     dualScreenService.sendMessage({
       type: 'HANDSHAKE',
       timestamp: Date.now()
@@ -207,109 +328,217 @@ export default function CompanionWindowView({
     window.addEventListener('unload', handleUnload);
 
     // 2. Subscribe to incoming messages
-    const unsubscribe = dualScreenService.subscribe((msg: DualScreenMessage<any>) => {
-      // Etap 2: Odrzucanie nieaktualnych zmian (konflikt wersji/czasu)
-      if (msg.timestamp && msg.timestamp < lastSyncTimestampRef.current) {
-        console.warn('[CompanionWindow] Odrzucono przestarzałą wiadomość:', msg.type, msg.timestamp, '<', lastSyncTimestampRef.current);
+    const unsubscribe = dualScreenService.subscribe((msg: DualScreenMessage<unknown>) => {
+      const payload = (msg.payload || {}) as Record<string, unknown>;
+
+      // Komunikaty heartbeat / sterujące nie są odrzucane przez rewizję ani zegar
+      if (msg.type === 'PING') {
+        markMasterAlive();
+        dualScreenService.sendMessage({
+          type: 'PONG',
+          timestamp: Date.now()
+        });
         return;
       }
-      if (msg.timestamp) {
+
+      if (msg.type === 'PONG') {
+        markMasterAlive();
+        return;
+      }
+
+      if (msg.type === 'COMMAND_RESULT') {
+        markMasterAlive();
+        const res = msg.payload as DualScreenCommandResultPayload | undefined;
+        if (res && !res.ok) {
+          setCommandError(res.error || 'Ekran 1 odrzucił operację z powodu konfliktu lub błędu danych.');
+          dualScreenService.sendMessage({
+            type: 'REQUEST_SYNC',
+            payload: { reason: 'command_rejected', localRev: localRevRef.current },
+            timestamp: Date.now(),
+          });
+        } else if (res && res.ok) {
+          setCommandError(null);
+        }
+        return;
+      }
+
+      // Weryfikacja kolejności: najpierw rev (rewizja stanu z Okna 1), a w razie braku - timestamp
+      if (msg.type === 'HANDSHAKE_ACK') {
+        if (typeof msg.rev === 'number') {
+          lastAcceptedRevRef.current = msg.rev;
+          localRevRef.current = msg.rev;
+        }
+        if (msg.timestamp) {
+          lastSyncTimestampRef.current = msg.timestamp;
+        }
+      } else if (typeof msg.rev === 'number') {
+        if (msg.rev < lastAcceptedRevRef.current) {
+          console.warn('[CompanionWindow] Odrzucono przestarzałą wiadomość (rev):', msg.type, msg.rev, '<', lastAcceptedRevRef.current);
+          return;
+        }
+        // Dla komunikatów różnicowych sprawdź zgodność baseRev z lokalną rewizją
+        const isDiffMessage =
+          msg.type === 'UPDATE_LESSONS' ||
+          msg.type === 'UPDATE_SCHED_DATA' ||
+          msg.type === 'UPDATE_DUTIES';
+        if (isDiffMessage && typeof msg.baseRev === 'number') {
+          if (localRevRef.current === null || msg.baseRev !== localRevRef.current) {
+            console.warn(
+              '[CompanionWindow] Niezgodny baseRev — wysyłam REQUEST_SYNC:',
+              msg.type,
+              msg.baseRev,
+              '!==',
+              localRevRef.current
+            );
+            dualScreenService.sendMessage({
+              type: 'REQUEST_SYNC',
+              payload: { reason: 'baseRev_mismatch', localRev: localRevRef.current },
+              timestamp: Date.now(),
+            });
+            return;
+          }
+        }
+        lastAcceptedRevRef.current = msg.rev;
+        if (msg.type === 'STATE_SYNC' || isDiffMessage) {
+          localRevRef.current = msg.rev;
+        }
+        if (msg.timestamp) {
+          lastSyncTimestampRef.current = msg.timestamp;
+        }
+      } else if (msg.timestamp) {
+        if (msg.timestamp < lastSyncTimestampRef.current) {
+          console.warn('[CompanionWindow] Odrzucono przestarzałą wiadomość (timestamp):', msg.type, msg.timestamp, '<', lastSyncTimestampRef.current);
+          return;
+        }
         lastSyncTimestampRef.current = msg.timestamp;
       }
 
       switch (msg.type) {
         case 'HANDSHAKE_ACK':
+          if (payload.appState) setAppState(payload.appState as AppState);
+          if (payload.schedData) setSchedData(payload.schedData as SchedData);
+          if (payload.activeVariant) setActiveVariant(payload.activeVariant as PlanVariant);
+          if (payload.planVariants) setPlanVariants(payload.planVariants as PlanVariant[]);
+          // currentTab w HANDSHAKE_ACK służy wyłącznie do początkowego ustawienia przy włączonym śledzeniu
+          if (payload.currentTab && followMasterRef.current) {
+            setActiveCompanionTab(payload.currentTab as typeof activeCompanionTab);
+          }
+          markMasterAlive();
+          break;
+
         case 'STATE_SYNC':
-          if (msg.payload?.appState) setAppState(msg.payload.appState);
-          if (msg.payload?.schedData) setSchedData(msg.payload.schedData);
-          if (msg.payload?.activeVariant) setActiveVariant(msg.payload.activeVariant);
-          if (msg.payload?.planVariants) setPlanVariants(msg.payload.planVariants);
-          if (msg.payload?.currentTab) setActiveCompanionTab(msg.payload.currentTab);
-          setIsConnectedToMaster(true);
-          setLastHeartbeat(Date.now());
+          if (payload.appState) setAppState(payload.appState as AppState);
+          if (payload.schedData) setSchedData(payload.schedData as SchedData);
+          if (payload.activeVariant) setActiveVariant(payload.activeVariant as PlanVariant);
+          if (payload.planVariants) setPlanVariants(payload.planVariants as PlanVariant[]);
+          // STATE_SYNC nigdy nie zmienia aktywnej zakładki Ekranu 2
+          markMasterAlive();
           break;
 
         case 'TAB_CHANGE':
-          setIsConnectedToMaster(true);
-          setLastHeartbeat(Date.now());
-          // Automatyczne dostosowanie widoku towarzyszącego do aktywnej karty w oknie głównym
-          if (msg.payload?.tab) {
-            setActiveCompanionTab(msg.payload.tab as any);
+          markMasterAlive();
+          // Zakładkę zmienia wyłącznie TAB_CHANGE i tylko gdy włączone jest „Śledź Ekran 1”
+          if (followMasterRef.current && payload.tab) {
+            setActiveCompanionTab(payload.tab as typeof activeCompanionTab);
           }
           break;
 
         case 'UPDATE_LESSONS':
-          if (msg.payload?.lessons) {
+          if (payload.diff) {
+            const lessonDiff = payload.diff as RecordKeyDiff<AppState['planLekcji']['lessons'][string]>;
             setAppState(prev => ({
               ...prev,
               planLekcji: {
                 ...prev.planLekcji,
-                lessons: msg.payload.lessons
+                lessons: applyRecordDiff(prev.planLekcji.lessons, lessonDiff)
+              }
+            }));
+          } else if (payload.lessons) {
+            setAppState(prev => ({
+              ...prev,
+              planLekcji: {
+                ...prev.planLekcji,
+                lessons: payload.lessons as AppState['planLekcji']['lessons']
               }
             }));
           }
+          markMasterAlive();
           break;
 
         case 'UPDATE_SCHED_DATA':
-          if (msg.payload?.schedData) {
-            setSchedData(msg.payload.schedData);
+          if (payload.diff) {
+            const schedDiff = payload.diff as RecordKeyDiff<unknown>;
+            setSchedData(prev => applyRecordDiff(prev as Record<string, unknown>, schedDiff) as SchedData);
+          } else if (payload.schedData) {
+            setSchedData(payload.schedData as SchedData);
           }
+          markMasterAlive();
           break;
 
         case 'UPDATE_DUTIES':
-          if (msg.payload?.dyzury) {
+          if (payload.dyzury) {
             setAppState(prev => ({
               ...prev,
-              dyzury: msg.payload.dyzury
+              dyzury: payload.dyzury as AppState['dyzury']
             }));
-          } else if (msg.payload?.appState) {
-            setAppState(msg.payload.appState);
+          } else if (payload.appState) {
+            setAppState(payload.appState as AppState);
           }
+          markMasterAlive();
           break;
 
         case 'CREATE_VARIANT':
-          if (msg.payload?.variant) {
+          if (payload.variant) {
+            const incomingVariant = payload.variant as PlanVariant;
             setPlanVariants(prev => {
-              const exists = prev.some(v => v.id === msg.payload.variant.id);
-              const updated = exists ? prev.map(v => v.id === msg.payload.variant.id ? msg.payload.variant : v) : [...prev, msg.payload.variant];
-              setStorageItem(STORAGE_KEYS.PLAN_VARIANTS, updated);
+              const exists = prev.some(v => v.id === incomingVariant.id);
+              const updated = exists ? prev.map(v => v.id === incomingVariant.id ? incomingVariant : v) : [...prev, incomingVariant];
+              planVariantsRef.current = updated;
               return updated;
             });
-            if (msg.payload.activateImmediately) {
-              setActiveVariant(msg.payload.variant);
+            if (payload.activateImmediately) {
+              setActiveVariant(incomingVariant);
             }
           }
+          markMasterAlive();
           break;
 
         case 'PLAN_KLAS_HIGHLIGHT':
-          setIsConnectedToMaster(true);
-          setLastHeartbeat(Date.now());
-          setHighlightedSlot(msg.payload || null);
+          markMasterAlive();
+          setHighlightedSlot((msg.payload || null) as ScreenInteractionPayload | null);
           break;
 
-        case 'PING':
-          setIsConnectedToMaster(true);
-          setLastHeartbeat(Date.now());
-          dualScreenService.sendMessage({
-            type: 'PONG',
-            timestamp: Date.now()
-          });
+        case 'FOCUS_CHANGE':
+          markMasterAlive();
+          if (msg.payload) {
+            setFocusedTarget(msg.payload as FocusChangePayload);
+          }
           break;
 
-        case 'PONG':
-          setIsConnectedToMaster(true);
-          setLastHeartbeat(Date.now());
+        case 'APPLY_PRESET': {
+          markMasterAlive();
+          const preset = msg.payload as ApplyPresetPayload | undefined;
+          if (preset) {
+            if (typeof preset.followMaster === 'boolean') {
+              updateFollowMaster(preset.followMaster);
+            }
+            if (preset.companionTab) {
+              setActiveCompanionTab(preset.companionTab as typeof activeCompanionTab);
+            }
+          }
           break;
+        }
       }
     });
 
-    // Heartbeat ping interval
+    // Heartbeat ping interval (jeden trwały interwał co 3 s)
     const pingInterval = setInterval(() => {
       dualScreenService.sendMessage({
         type: 'PING',
         timestamp: Date.now()
       });
-      if (Date.now() - lastHeartbeat > 8000) {
+      if (Date.now() - lastHeartbeatRef.current > 8000) {
+        isConnectedToMasterRef.current = false;
         setIsConnectedToMaster(false);
       }
     }, 3000);
@@ -320,7 +549,7 @@ export default function CompanionWindowView({
       unsubscribe();
       clearInterval(pingInterval);
     };
-  }, [lastHeartbeat]);
+  }, []);
 
   // Handle Fullscreen
   const handleToggleFullscreen = () => {
@@ -614,13 +843,13 @@ export default function CompanionWindowView({
   const effectiveScale = fitToScreen ? autoScale * (zoomPercent / 100) : (zoomPercent / 100);
 
   return (
-    <div className="flex flex-col h-screen w-screen app-workspace-canvas font-sans overflow-hidden select-none">
+    <div className="flex flex-col h-screen w-screen app-workspace-canvas font-sans overflow-hidden select-none ring-2 ring-inset ring-amber-400/90">
       {/* ── GÓRNY PASEK STATUSU I NAWIGACJI OKNA TOWARZYSZĄCEGO (SPÓJNY Z GŁÓWNYM NAGŁÓWKIEM PROGRAMU) ── */}
       <header className="px-4 py-2 app-header-bar flex items-center justify-between gap-3 shrink-0 shadow-xl">
         {/* Lewa strona: Identyfikator Ekranu 2 */}
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-indigo-600 border border-indigo-500 rounded-lg text-white font-black text-xs shadow-xs">
-            <Monitor size={15} className="text-white shrink-0" />
+          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-amber-500 border border-amber-300 rounded-lg text-slate-950 font-black text-xs shadow-xs">
+            <Monitor size={15} className="text-slate-950 shrink-0" />
             <span className="whitespace-nowrap tracking-wider">EKRAN 2</span>
           </div>
 
@@ -643,8 +872,8 @@ export default function CompanionWindowView({
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-950/60 border border-amber-500/40 px-2 py-0.5 rounded-full">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  Oczekiwanie na sygnał
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                  Łączenie…
                 </span>
               )}
             </div>
@@ -657,7 +886,7 @@ export default function CompanionWindowView({
         {/* Środek: Selektor widoków drugiego ekranu */}
         <div className="flex items-center bg-slate-950/60 border border-slate-800 rounded-xl p-0.5 text-xs font-bold overflow-x-auto no-scrollbar gap-1">
           <button
-            onClick={() => setActiveCompanionTab('kreator')}
+            onClick={() => handleSelectCompanionTab('kreator')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'kreator'
                 ? 'bg-amber-950/50 text-amber-200 border border-amber-500/40 font-black shadow-xs'
@@ -670,7 +899,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('plan_klas')}
+            onClick={() => handleSelectCompanionTab('plan_klas')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'plan_klas'
                 ? 'bg-blue-950/50 text-blue-200 border border-blue-500/40 font-black shadow-xs'
@@ -683,7 +912,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('plan_sal')}
+            onClick={() => handleSelectCompanionTab('plan_sal')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'plan_sal'
                 ? 'bg-teal-950/50 text-teal-200 border border-teal-500/40 font-black shadow-xs'
@@ -696,7 +925,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('dyzury')}
+            onClick={() => handleSelectCompanionTab('dyzury')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'dyzury'
                 ? 'bg-purple-950/50 text-purple-200 border border-purple-500/40 font-black shadow-xs'
@@ -709,7 +938,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('wydruki')}
+            onClick={() => handleSelectCompanionTab('wydruki')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'wydruki'
                 ? 'bg-emerald-950/50 text-emerald-200 border border-emerald-500/40 font-black shadow-xs'
@@ -722,7 +951,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('statystyki')}
+            onClick={() => handleSelectCompanionTab('statystyki')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'statystyki'
                 ? 'bg-cyan-950/50 text-cyan-200 border border-cyan-500/40 font-black shadow-xs'
@@ -735,7 +964,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('ustawienia_generatorow')}
+            onClick={() => handleSelectCompanionTab('ustawienia_generatorow')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'ustawienia_generatorow'
                 ? 'bg-rose-950/50 text-rose-200 border border-rose-500/40 font-black shadow-xs'
@@ -748,7 +977,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('o_programie')}
+            onClick={() => handleSelectCompanionTab('o_programie')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'o_programie'
                 ? 'bg-slate-800 text-white border border-slate-700 font-black shadow-xs'
@@ -761,7 +990,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('plachta')}
+            onClick={() => handleSelectCompanionTab('plachta')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'plachta'
                 ? 'bg-indigo-950/50 text-indigo-200 border border-indigo-500/40 font-black shadow-xs'
@@ -774,7 +1003,7 @@ export default function CompanionWindowView({
           </button>
 
           <button
-            onClick={() => setActiveCompanionTab('rooms_matrix')}
+            onClick={() => handleSelectCompanionTab('rooms_matrix')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeCompanionTab === 'rooms_matrix'
                 ? 'bg-slate-800 text-white border border-slate-700 font-black shadow-xs'
@@ -787,8 +1016,27 @@ export default function CompanionWindowView({
           </button>
         </div>
 
-        {/* Prawa strona: Akcje systemowe */}
+        {/* Prawa strona: Przełącznik śledzenia i akcje systemowe */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleFollowMaster}
+            aria-pressed={followMaster}
+            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer shadow-xs ${
+              followMaster
+                ? 'bg-indigo-600/90 text-white border-indigo-400/70 hover:bg-indigo-500'
+                : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white'
+            }`}
+            title={
+              followMaster
+                ? 'Ekran 2 automatycznie przełącza zakładki razem z Oknem 1 (kliknij, aby odłączyć)'
+                : 'Niezależna nawigacja (kliknij, aby włączyć śledzenie aktywnej zakładki Okna 1)'
+            }
+          >
+            {followMaster ? <Link2 size={13} /> : <Unlink2 size={13} />}
+            <span>Śledź Ekran 1</span>
+          </button>
+
           <button
             onClick={handleManualRefresh}
             className="p-1.5 app-header-btn rounded-lg shadow-xs cursor-pointer"
@@ -821,6 +1069,27 @@ export default function CompanionWindowView({
         </div>
       </header>
 
+      {/* ── POWIADOMIENIE O BŁĘDZIE KOMENDY Z EKRANU 1 ── */}
+      {commandError && (
+        <div
+          role="alert"
+          className="bg-rose-600 text-white text-xs font-bold px-4 py-2 flex items-center justify-between shadow-xs"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle size={16} className="shrink-0" />
+            <span className="truncate">{commandError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCommandError(null)}
+            className="text-white hover:opacity-80 cursor-pointer ml-3 shrink-0"
+            aria-label="Zamknij komunikat błędu"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* ── POWIADOMIENIE O PRZYPISANIU SALI ── */}
       {lastAssignedRoomAlert && (
         <div className="bg-emerald-600 text-white text-xs font-bold px-4 py-2 flex items-center justify-between shadow-xs transition-all animate-fadeIn">
@@ -832,8 +1101,42 @@ export default function CompanionWindowView({
         </div>
       )}
 
+      {/* ── INFORMACJA O DRUGIEJ INSTANCJI EKRANU 2 ── */}
+      {isDuplicateInstance && (
+        <div
+          data-testid="companion-duplicate-banner"
+          className="bg-indigo-700 text-white text-xs font-bold px-4 py-1.5 flex items-center justify-between gap-2 shrink-0"
+        >
+          <span>Okno Ekranu 2 jest już otwarte w innej karcie — zalecamy korzystać z jednej instancji.</span>
+          <button
+            type="button"
+            onClick={() => setIsDuplicateInstance(false)}
+            className="text-white/90 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* ── TRYB TYLKO DO ODCZYTU GDY BRAK HEARTBEATU ── */}
+      {!isConnectedToMaster && (
+        <div
+          data-testid="companion-readonly-banner"
+          className="bg-amber-500 text-slate-950 text-xs font-extrabold px-4 py-1.5 flex items-center gap-2 shrink-0 border-b border-amber-600"
+        >
+          <AlertTriangle size={14} className="shrink-0" />
+          <span>Tryb tylko do odczytu — trwa łączenie z Ekranem 1. Edycja zostanie odblokowana po przywróceniu połączenia.</span>
+        </div>
+      )}
+
       {/* ── GŁÓWNA STREFA ZAWARTOŚCI EKRANU 2 (JASNA, IDENTYCZNA Z EKRANEM 1) ── */}
-      <main className="flex-1 flex flex-col overflow-hidden app-workspace-canvas">
+      <main
+        data-readonly={!isConnectedToMaster ? 'true' : 'false'}
+        aria-disabled={!isConnectedToMaster}
+        className={`flex-1 flex flex-col overflow-hidden app-workspace-canvas transition-opacity ${
+          !isConnectedToMaster ? 'pointer-events-none opacity-75' : ''
+        }`}
+      >
         
         {/* ======================================================== */}
         {/* WIDOK 1: KREATOR SZKOŁY (NOWY WARIANT)                   */}
@@ -856,6 +1159,8 @@ export default function CompanionWindowView({
             appState={appState}
             schedData={schedData}
             onUpdateLessons={handleUpdateLessons}
+            onCommand={handleSendCommand}
+            focusedTarget={focusedTarget}
           />
         )}
 

@@ -56,7 +56,6 @@ const SplitScreenDiffViewer = lazyWithRetry(() => import('./components/SplitScre
 const OProgramie = lazyWithRetry(() => import('./components/OProgramie'));
 const UstawieniaGeneratorow = lazyWithRetry(() => import('./components/UstawieniaGeneratorow'));
 const PlanVariantsModal = lazyWithRetry(() => import('./components/PlanVariantsModal'));
-const DualScreenMasterView = lazyWithRetry(() => import('./components/DualScreenMasterView'));
 const CompanionWindowView = lazyWithRetry(() => import('./components/CompanionWindowView'));
 import { SWUpdateBanner } from './components/SWUpdateBanner';
 import ConfirmDialogModal from './components/ConfirmDialogModal';
@@ -64,7 +63,21 @@ import { requestConfirm } from './services/confirmDialog';
 import { multiTabStateService } from './services/multiTabStateService';
 import MultiTabConflictModal from './components/MultiTabConflictModal';
 import { MultiTabRefreshBanner } from './components/MultiTabRefreshBanner';
-import { dualScreenService, DualScreenMessage } from './services/dualScreenService';
+import {
+  dualScreenService,
+  DualScreenMessage,
+  DualScreenCommandPayload,
+  DUAL_SCREEN_SCHEMA_VERSION,
+  DUAL_SCREEN_PRESETS,
+  DualScreenPreset,
+} from './services/dualScreenService';
+import {
+  applyRecordDiff,
+  diffRecordKeys,
+  hasOtherAppStateChanges,
+  RecordKeyDiff,
+} from './utils/dualScreenDiff';
+import { executeDualScreenCommand } from './utils/dualScreenCommands';
 import { encryptText, decryptText, isEncryptedBackup, setBeforeLockHook } from './lib/crypto';
 import { Z_INDEX, Z_INDEX_CLASSES } from './styles/zIndex';
 import { motion, AnimatePresence } from 'motion/react';
@@ -287,6 +300,10 @@ export const pruneAutosaveVersions = async (): Promise<AutosaveVersion[]> => {
 };
 
 export default function App() {
+  // Sprawdzenie, czy bieżące okno przeglądarki zostało otwarte jako Ekran Towarzyszący (mode=companion)
+  // Musi być zadeklarowane przed wszystkimi efektami, aby żaden efekt zapisu ani subskrypcji nie uruchomił się w oknie pomocniczym.
+  const isCompanionMode = useMemo(() => dualScreenService.isCompanionInstance(), []);
+
   // ── HOOKS STATE ──
   const [appState, setAppState] = useState<AppState>(() => {
     const saved = getStorageItemSync<AppState>(STORAGE_KEYS.APP_STATE);
@@ -810,11 +827,12 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (isCompanionMode) return;
     if (!isLocked) {
       initStorage();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initStorage runs on mount and lock transitions only
-  }, [isLocked]);
+  }, [isLocked, isCompanionMode]);
 
   useEffect(() => {
     const handleSessionLocked = () => {
@@ -828,6 +846,7 @@ export default function App() {
 
   // Task 2: Auto-blokada - przed lockSession() wykonaj flush niezapisanych zmian
   useEffect(() => {
+    if (isCompanionMode) return;
     setBeforeLockHook(async () => {
       if (!storageReadyRef.current || isLocked) return;
       try {
@@ -855,7 +874,7 @@ export default function App() {
       setBeforeLockHook(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- beforeLockHook registrations are managed by lock state
-  }, [isLocked]);
+  }, [isLocked, isCompanionMode]);
 
   const handleUnlocked = async () => {
     setIsLocked(false);
@@ -905,11 +924,11 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!storageReady || isLocked) return;
+    if (isCompanionMode || !storageReady || isLocked) return;
     setStorageItem(STORAGE_KEYS.HISTORY_LOGS, historyLogs).catch((err: unknown) => {
       console.warn('Nie udało się zapisać dziennika zdarzeń:', err);
     });
-  }, [historyLogs, storageReady, isLocked]);
+  }, [historyLogs, storageReady, isLocked, isCompanionMode]);
 
   const addEventLog = (actionType: AppEventLog['actionType'], description: string, details?: string) => {
     const newLog: AppEventLog = {
@@ -963,8 +982,8 @@ export default function App() {
     newSchedData: SchedData,
     options?: { force?: boolean }
   ) => {
-    if (!storageReadyRef.current || isLocked || blockedWrites[STORAGE_KEYS.AUTOSAVE_VERSIONS] || isWriteBlocked(STORAGE_KEYS.AUTOSAVE_VERSIONS)) {
-      if (blockedWrites[STORAGE_KEYS.AUTOSAVE_VERSIONS] || isWriteBlocked(STORAGE_KEYS.AUTOSAVE_VERSIONS)) {
+    if (isCompanionMode || !storageReadyRef.current || isLocked || blockedWrites[STORAGE_KEYS.AUTOSAVE_VERSIONS] || isWriteBlocked(STORAGE_KEYS.AUTOSAVE_VERSIONS)) {
+      if (!isCompanionMode && (blockedWrites[STORAGE_KEYS.AUTOSAVE_VERSIONS] || isWriteBlocked(STORAGE_KEYS.AUTOSAVE_VERSIONS))) {
         console.warn('Pominięto autozapis – zapis klucza AUTOSAVE_VERSIONS jest zablokowany z powodu uszkodzonych danych.');
       }
       return;
@@ -1015,12 +1034,9 @@ export default function App() {
     return planVariants.find(v => v.id === activeVariantId) || planVariants[0] || null;
   }, [planVariants, activeVariantId]);
 
-  // Sprawdzenie, czy bieżące okno przeglądarki zostało otwarte jako Ekran Towarzyszący (mode=companion)
-  const isCompanionMode = useMemo(() => dualScreenService.isCompanionInstance(), []);
-
   // Zapewnienie domyślnego wariantu planu, jeśli magazyn był pusty
   useEffect(() => {
-    if (!storageReady || isLocked || blockedWrites[STORAGE_KEYS.PLAN_VARIANTS] || isWriteBlocked(STORAGE_KEYS.PLAN_VARIANTS)) return;
+    if (isCompanionMode || !storageReady || isLocked || blockedWrites[STORAGE_KEYS.PLAN_VARIANTS] || isWriteBlocked(STORAGE_KEYS.PLAN_VARIANTS)) return;
     if (planVariants.length === 0 && appState.planLekcji) {
       const defaultVar: PlanVariant = {
         id: 'default_semestr_1',
@@ -1056,7 +1072,7 @@ export default function App() {
 
   // Opóźniony automatyczny zapis zmian roboczych do aktywnego wariantu
   useEffect(() => {
-    if (!storageReady || isLocked || blockedWrites[STORAGE_KEYS.PLAN_VARIANTS] || isWriteBlocked(STORAGE_KEYS.PLAN_VARIANTS)) return;
+    if (isCompanionMode || !storageReady || isLocked || blockedWrites[STORAGE_KEYS.PLAN_VARIANTS] || isWriteBlocked(STORAGE_KEYS.PLAN_VARIANTS)) return;
     if (!activeVariantId || planVariants.length === 0) return;
 
     const timer = setTimeout(() => {
@@ -1347,44 +1363,214 @@ export default function App() {
   });
 
   useEffect(() => {
+    if (isCompanionMode) return;
     const sName = APP_TAB_NAMES[currentTab] || currentTab;
     multiTabStateService.setTabContext(currentTab, sName, `Karta: ${sName}`);
-  }, [currentTab]);
+  }, [currentTab, isCompanionMode]);
 
   // ── DUAL SCREEN (DWA EKRANY) STATE & SYNC ──
+  const COMPANION_SEEN_KEY = 'saleplan_last_companion_seen_at';
+  const COMPANION_TIMEOUT_MS = 8000;
+
+  const readStoredCompanionSeenAt = (): number => {
+    try {
+      if (typeof sessionStorage === 'undefined') return 0;
+      const raw = sessionStorage.getItem(COMPANION_SEEN_KEY);
+      const parsed = raw ? Number(raw) : 0;
+      if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+      return Date.now() - parsed < COMPANION_TIMEOUT_MS ? parsed : 0;
+    } catch {
+      return 0;
+    }
+  };
+
   const [isMultiScreenAvailable, setIsMultiScreenAvailable] = useState<boolean>(() => dualScreenService.getIsMultiScreenAvailable());
-  const [isCompanionActive, setIsCompanionActive] = useState<boolean>(() => dualScreenService.isCompanionWindowActive());
+  const [lastCompanionSeenAt, setLastCompanionSeenAt] = useState<number>(() => readStoredCompanionSeenAt());
+  const lastCompanionSeenAtRef = useRef<number>(lastCompanionSeenAt);
+  const [isCompanionActive, setIsCompanionActive] = useState<boolean>(() => {
+    const initialSeen = readStoredCompanionSeenAt();
+    return initialSeen > 0 && Date.now() - initialSeen < COMPANION_TIMEOUT_MS;
+  });
   const [isForcedDualScreen, setIsForcedDualScreen] = useState<boolean>(() => dualScreenService.isForcedMode());
-  const lastSyncTimestampRef = useRef<number>(Date.now());
+  const [presetsMenuOpen, setPresetsMenuOpen] = useState<boolean>(false);
+  const [monitorDisconnected, setMonitorDisconnected] = useState<boolean>(false);
+  const wasMultiScreenRef = useRef<boolean>(dualScreenService.getIsMultiScreenAvailable());
+  const lastSyncTimestampRef = useRef<number>(0);
+  const uiRevRef = useRef<number>(1);
+  const prevSyncedRef = useRef<{
+    appState: AppState;
+    schedData: SchedData;
+    activeVariant: PlanVariant | null;
+    planVariants: PlanVariant[];
+    schemaVersion: number;
+  } | null>(null);
+
+  const markCompanionSeen = useCallback((ts: number = Date.now()) => {
+    lastCompanionSeenAtRef.current = ts;
+    setLastCompanionSeenAt(ts);
+    setIsCompanionActive(true);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(COMPANION_SEEN_KEY, String(ts));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const markCompanionInactive = useCallback(() => {
+    lastCompanionSeenAtRef.current = 0;
+    setLastCompanionSeenAt(0);
+    setIsCompanionActive(false);
+    setMonitorDisconnected(false);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(COMPANION_SEEN_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
+    if (isCompanionMode) return;
     const updateScreens = () => {
-      setIsMultiScreenAvailable(dualScreenService.updateMultiScreenStatus());
-      setIsCompanionActive(dualScreenService.isCompanionWindowActive());
-      setIsForcedDualScreen(dualScreenService.isForcedMode());
+      const available = dualScreenService.updateMultiScreenStatus();
+      const forced = dualScreenService.isForcedMode();
+      setIsMultiScreenAvailable(available);
+      setIsForcedDualScreen(forced);
+      const activeBySignal = lastCompanionSeenAtRef.current > 0 && (Date.now() - lastCompanionSeenAtRef.current < COMPANION_TIMEOUT_MS);
+      setIsCompanionActive(prev => (prev === activeBySignal ? prev : activeBySignal));
+
+      if (wasMultiScreenRef.current && !available && !forced && activeBySignal) {
+        setMonitorDisconnected(true);
+      } else if (available) {
+        setMonitorDisconnected(false);
+      }
+      wasMultiScreenRef.current = available;
     };
     updateScreens();
     const interval = setInterval(updateScreens, 2500);
     return () => clearInterval(interval);
-  }, []);
+  }, [isCompanionMode]);
 
   // Dual Screen BroadcastChannel subscription for messages from companion
   useEffect(() => {
+    if (isCompanionMode) return;
     const unsub = dualScreenService.subscribe((msg: DualScreenMessage<any>) => {
-      if (msg.type === 'HANDSHAKE' || msg.type === 'PING') {
-        setIsCompanionActive(true);
+      const uiRev = uiRevRef.current;
+
+      if (msg.type === 'HANDSHAKE') {
+        markCompanionSeen();
         const now = Date.now();
         lastSyncTimestampRef.current = now;
+        prevSyncedRef.current = {
+          appState,
+          schedData,
+          activeVariant,
+          planVariants,
+          schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+        };
         dualScreenService.sendMessage({
           type: 'HANDSHAKE_ACK',
           payload: { appState, schedData, activeVariant, planVariants, currentTab },
-          timestamp: now
+          timestamp: now,
+          rev: uiRev,
+          schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+        });
+        return;
+      }
+
+      if (msg.type === 'REQUEST_SYNC') {
+        markCompanionSeen();
+        const now = Date.now();
+        lastSyncTimestampRef.current = now;
+        prevSyncedRef.current = {
+          appState,
+          schedData,
+          activeVariant,
+          planVariants,
+          schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+        };
+        dualScreenService.sendMessage({
+          type: 'STATE_SYNC',
+          payload: { appState, schedData, activeVariant, planVariants },
+          timestamp: now,
+          rev: uiRev,
+          schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+        });
+        return;
+      }
+
+      if (msg.type === 'PING') {
+        markCompanionSeen();
+        dualScreenService.sendMessage({
+          type: 'PONG',
+          timestamp: Date.now(),
+          rev: uiRev
+        });
+        return;
+      }
+
+      if (msg.type === 'PONG') {
+        markCompanionSeen();
+        return;
+      }
+
+      if (msg.type === 'REQUEST_TAB') {
+        markCompanionSeen();
+        dualScreenService.sendMessage({
+          type: 'TAB_CHANGE',
+          payload: { tab: currentTab },
+          timestamp: Date.now(),
+          rev: uiRev
         });
         return;
       }
 
       if (msg.type === 'COMPANION_CLOSED') {
-        setIsCompanionActive(false);
+        markCompanionInactive();
+        return;
+      }
+
+      // Każdy inny komunikat z Okna 2 potwierdza jego aktywność
+      markCompanionSeen();
+
+      if (msg.type === 'COMMAND') {
+        const command = msg.payload as DualScreenCommandPayload | undefined;
+        if (!command || !command.commandId) return;
+        const outcome = executeDualScreenCommand(stateRef.current.appState, command);
+        if (!outcome.ok) {
+          dualScreenService.sendMessage({
+            type: 'COMMAND_RESULT',
+            payload: {
+              commandId: command.commandId,
+              ok: false,
+              error: outcome.error || 'Operacja została odrzucona przez Ekran 1.',
+              rev: uiRevRef.current,
+            },
+            timestamp: Date.now(),
+            rev: uiRevRef.current,
+          });
+          return;
+        }
+        const nextRev = uiRevRef.current + 1;
+        if (outcome.nextAppState) {
+          setAppState(outcome.nextAppState);
+        }
+        if (outcome.notice) {
+          notify(outcome.notice, 'ok');
+        }
+        dualScreenService.sendMessage({
+          type: 'COMMAND_RESULT',
+          payload: {
+            commandId: command.commandId,
+            ok: true,
+            rev: outcome.nextAppState ? nextRev : uiRevRef.current,
+          },
+          timestamp: Date.now(),
+          rev: uiRevRef.current,
+        });
         return;
       }
 
@@ -1400,11 +1586,11 @@ export default function App() {
       if (msg.type === 'CREATE_VARIANT') {
         const { variant, activateImmediately } = msg.payload || {};
         if (variant) {
-          setPlanVariants(prev => {
-            const exists = prev.some(v => v.id === variant.id);
-            const updated = exists ? prev.map(v => v.id === variant.id ? variant : v) : [...prev, variant];
-            setStorageItem(STORAGE_KEYS.PLAN_VARIANTS, updated);
-            return updated;
+          const exists = planVariants.some(v => v.id === variant.id);
+          const updated = exists ? planVariants.map(v => v.id === variant.id ? variant : v) : [...planVariants, variant];
+          setPlanVariants(updated);
+          setStorageItem(STORAGE_KEYS.PLAN_VARIANTS, updated).catch((e) => {
+            console.warn('Błąd zapisu wariantu z CREATE_VARIANT:', e);
           });
           if (activateImmediately) {
             handleSwitchVariant(variant.id);
@@ -1417,73 +1603,73 @@ export default function App() {
           handleSwitchVariant(variantId);
         }
       } else if (msg.type === 'UPDATE_LESSONS') {
-        const { lessons } = msg.payload || {};
-        if (lessons) {
-          setAppState(prev => {
-            const nextState = {
-              ...prev,
-              planLekcji: {
-                ...prev.planLekcji,
-                lessons
-              }
-            };
-            setStorageItem(STORAGE_KEYS.APP_STATE, nextState);
-            return nextState;
-          });
+        const { lessons, diff } = (msg.payload || {}) as {
+          lessons?: AppState['planLekcji']['lessons'];
+          diff?: RecordKeyDiff<AppState['planLekcji']['lessons'][string]>;
+        };
+        if (diff) {
+          setAppState(prev => ({
+            ...prev,
+            planLekcji: {
+              ...prev.planLekcji,
+              lessons: applyRecordDiff(prev.planLekcji.lessons, diff)
+            }
+          }));
+        } else if (lessons) {
+          // Przechodzi przez standardową zmianę stanu -> debounced autosave z kontrolą rewizji (bez bezpośredniego setStorageItem)
+          setAppState(prev => ({
+            ...prev,
+            planLekcji: {
+              ...prev.planLekcji,
+              lessons
+            }
+          }));
         }
       } else if (msg.type === 'UPDATE_SCHED_DATA') {
-        const { schedData: newSched } = msg.payload || {};
-        if (newSched) {
+        const { schedData: newSched, diff } = (msg.payload || {}) as {
+          schedData?: SchedData;
+          diff?: RecordKeyDiff<unknown>;
+        };
+        if (diff) {
+          setSchedData(prev => applyRecordDiff(prev as Record<string, unknown>, diff) as SchedData);
+        } else if (newSched) {
+          // Przechodzi przez standardową zmianę stanu -> debounced autosave z kontrolą rewizji (bez forceOverwrite)
           setSchedData(newSched);
-          persistAppStateAndSchedWithConflictCheck(
-            stateRef.current.appState,
-            newSched,
-            { forceOverwrite: true }
-          ).catch((e) => {
-            console.warn('Błąd zapisu planu z UPDATE_SCHED_DATA:', e);
-          });
         }
       } else if (msg.type === 'UPDATE_DUTIES') {
         const { dyzury, appState: incomingState } = msg.payload || {};
         if (dyzury || incomingState) {
-          setAppState(prev => {
-            const nextState: AppState = incomingState ? incomingState : {
-              ...prev,
-              dyzury: dyzury || prev.dyzury
-            };
-            setStorageItem(STORAGE_KEYS.APP_STATE, nextState);
-            return nextState;
-          });
+          // Przechodzi przez standardową zmianę stanu -> debounced autosave z kontrolą rewizji
+          setAppState(prev => (incomingState ? incomingState : {
+            ...prev,
+            dyzury: dyzury || prev.dyzury
+          }));
         }
       } else if (msg.type === 'ASSIGN_ROOM_CLICK') {
         const { dayIdx, hourIdx, classId, roomId, roomName } = msg.payload || {};
         if (dayIdx !== undefined && hourIdx !== undefined && roomId) {
-          const targetClassId = classId || appState.planLekcji.classes[0]?.id;
+          const prev = stateRef.current.appState;
+          const targetClassId = classId || prev.planLekcji.classes[0]?.id;
           if (targetClassId) {
-            setAppState(prev => {
-              const pl = prev.planLekcji;
-              // Wyszukanie pasującego klucza lekcji
-              const matchEntry = Object.entries(pl.lessons).find(([k]) => {
-                const parts = k.split('|');
-                return parts[0] === targetClassId && parseInt(parts[1], 10) === dayIdx && parseInt(parts[2], 10) === hourIdx;
-              });
-
-              if (matchEntry) {
-                const asgId = matchEntry[1].assignmentId;
-                const updatedAssignments = pl.assignments.map(a => a.id === asgId ? { ...a, roomId } : a);
-                const nextState = {
-                  ...prev,
-                  planLekcji: {
-                    ...pl,
-                    assignments: updatedAssignments
-                  }
-                };
-                setStorageItem(STORAGE_KEYS.APP_STATE, nextState);
-                notify(`Przypisano salę ${roomName || roomId} do lekcji (Klasa: ${targetClassId}, Godz: ${hourIdx + 1})`, 'ok');
-                return nextState;
-              }
-              return prev;
+            const pl = prev.planLekcji;
+            const matchEntry = Object.entries(pl.lessons).find(([k]) => {
+              const parts = k.split('|');
+              return parts[0] === targetClassId && parseInt(parts[1], 10) === dayIdx && parseInt(parts[2], 10) === hourIdx;
             });
+
+            if (matchEntry) {
+              const asgId = matchEntry[1].assignmentId;
+              const updatedAssignments = pl.assignments.map(a => a.id === asgId ? { ...a, roomId } : a);
+              const nextState: AppState = {
+                ...prev,
+                planLekcji: {
+                  ...pl,
+                  assignments: updatedAssignments
+                }
+              };
+              setAppState(nextState);
+              notify(`Przypisano salę ${roomName || roomId} do lekcji (Klasa: ${targetClassId}, Godz: ${hourIdx + 1})`, 'ok');
+            }
           }
         }
       }
@@ -1491,37 +1677,129 @@ export default function App() {
 
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Subscription to companion window messages
-  }, [appState, schedData, activeVariant, planVariants, currentTab]);
+  }, [appState, schedData, activeVariant, planVariants, currentTab, isCompanionMode]);
 
   // Automatyczna synchronizacja zmiany widoku (zakładki) w oknie głównym na Ekran 2
   useEffect(() => {
+    if (isCompanionMode) return;
     if (isCompanionActive) {
       dualScreenService.sendMessage({
         type: 'TAB_CHANGE',
         payload: { tab: currentTab },
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        rev: uiRevRef.current
       });
     }
-  }, [currentTab, isCompanionActive]);
+  }, [currentTab, isCompanionActive, isCompanionMode]);
 
-  // Synchronizacja stanu w czasie rzeczywistym z Ekranem 2
+  // Synchronizacja stanu w czasie rzeczywistym z Ekranem 2 (ETAP B2: różnice na poziomie kluczy + uiRev)
   useEffect(() => {
-    if (isCompanionActive) {
-      const now = Date.now();
-      lastSyncTimestampRef.current = now;
+    if (isCompanionMode) return;
+    if (!isCompanionActive) return;
+
+    const prev = prevSyncedRef.current;
+    const now = Date.now();
+    lastSyncTimestampRef.current = now;
+
+    // Brak wcześniejszego snapshotu lub zmiana wersji schematu → pełny STATE_SYNC
+    if (!prev || prev.schemaVersion !== DUAL_SCREEN_SCHEMA_VERSION) {
+      const nextRev = uiRevRef.current + 1;
+      uiRevRef.current = nextRev;
+      prevSyncedRef.current = {
+        appState,
+        schedData,
+        activeVariant,
+        planVariants,
+        schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+      };
       dualScreenService.sendMessage({
         type: 'STATE_SYNC',
-        payload: {
-          appState,
-          schedData,
-          activeVariant,
-          planVariants,
-          currentTab
-        },
-        timestamp: now
+        payload: { appState, schedData, activeVariant, planVariants },
+        timestamp: now,
+        rev: nextRev,
+        schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+      });
+      return;
+    }
+
+    const lessonsDiff =
+      prev.appState.planLekcji?.lessons !== appState.planLekcji?.lessons
+        ? diffRecordKeys(prev.appState.planLekcji?.lessons, appState.planLekcji?.lessons)
+        : null;
+    const schedDiff =
+      prev.schedData !== schedData
+        ? diffRecordKeys(
+            prev.schedData as Record<string, unknown>,
+            schedData as Record<string, unknown>
+          )
+        : null;
+    const dutiesChanged = prev.appState.dyzury !== appState.dyzury;
+    const variantsChanged = prev.activeVariant !== activeVariant || prev.planVariants !== planVariants;
+    const otherAppChanged =
+      prev.appState !== appState
+        ? hasOtherAppStateChanges(
+            prev.appState as unknown as Record<string, unknown>,
+            appState as unknown as Record<string, unknown>
+          )
+        : false;
+
+    const changedSlices =
+      (lessonsDiff ? 1 : 0) +
+      (schedDiff ? 1 : 0) +
+      (dutiesChanged ? 1 : 0) +
+      (variantsChanged || otherAppChanged ? 1 : 0);
+
+    if (changedSlices === 0) return;
+
+    const baseRev = uiRevRef.current;
+    const nextRev = baseRev + 1;
+    uiRevRef.current = nextRev;
+    prevSyncedRef.current = {
+      appState,
+      schedData,
+      activeVariant,
+      planVariants,
+      schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+    };
+
+    if (lessonsDiff && changedSlices === 1) {
+      dualScreenService.sendMessage({
+        type: 'UPDATE_LESSONS',
+        payload: { diff: lessonsDiff },
+        timestamp: now,
+        baseRev,
+        rev: nextRev,
+        schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+      });
+    } else if (schedDiff && changedSlices === 1) {
+      dualScreenService.sendMessage({
+        type: 'UPDATE_SCHED_DATA',
+        payload: { diff: schedDiff },
+        timestamp: now,
+        baseRev,
+        rev: nextRev,
+        schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+      });
+    } else if (dutiesChanged && changedSlices === 1) {
+      dualScreenService.sendMessage({
+        type: 'UPDATE_DUTIES',
+        payload: { dyzury: appState.dyzury },
+        timestamp: now,
+        baseRev,
+        rev: nextRev,
+        schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
+      });
+    } else {
+      dualScreenService.sendMessage({
+        type: 'STATE_SYNC',
+        payload: { appState, schedData, activeVariant, planVariants },
+        timestamp: now,
+        baseRev,
+        rev: nextRev,
+        schemaVersion: DUAL_SCREEN_SCHEMA_VERSION,
       });
     }
-  }, [appState, schedData, activeVariant, planVariants, currentTab, isCompanionActive]);
+  }, [appState, schedData, activeVariant, planVariants, isCompanionActive, isCompanionMode]);
 
   const handleToggleDualScreen = async () => {
     if (isCompanionActive) {
@@ -1530,7 +1808,7 @@ export default function App() {
     } else {
       const win = await dualScreenService.openCompanionWindow(currentTab);
       if (win) {
-        setIsCompanionActive(true);
+        markCompanionSeen();
         notify('Włączono tryb 2 ekranów! Drugie okno z Matrycą Sal i Płachtą zostało otwarte na drugim monitorze.', 'ok');
       } else {
         notify('Przeglądarka zablokowała otwarcie drugiego okna. Zezwól na pop-upy w pasku adresu.', 'err');
@@ -1538,11 +1816,48 @@ export default function App() {
     }
   };
 
-  const CURRENT_VERSION = '3.17.1';
+  const handleExitDualScreen = useCallback(() => {
+    dualScreenService.closeCompanionWindow();
+    markCompanionInactive();
+    setPresetsMenuOpen(false);
+    notify('Powrócono do trybu jednego ekranu.', 'info');
+  }, [markCompanionInactive]);
+
+  const handleApplyDualScreenPreset = async (preset: DualScreenPreset) => {
+    setPresetsMenuOpen(false);
+    if (preset.masterTab) {
+      setCurrentTab(preset.masterTab as typeof currentTab);
+    }
+    const targetCompanionTab = preset.companionTab || currentTab;
+    if (!isCompanionActive) {
+      const win = await dualScreenService.openCompanionWindow(targetCompanionTab);
+      if (!win) {
+        notify('Przeglądarka zablokowała otwarcie drugiego okna. Zezwól na pop-upy w pasku adresu.', 'err');
+        return;
+      }
+      markCompanionSeen();
+    } else {
+      void dualScreenService.openCompanionWindow(targetCompanionTab);
+    }
+    dualScreenService.sendMessage({
+      type: 'APPLY_PRESET',
+      payload: {
+        presetId: preset.id,
+        companionTab: preset.companionTab,
+        followMaster: preset.followMaster,
+      },
+      timestamp: Date.now(),
+      rev: uiRevRef.current,
+    });
+    notify(`Zastosowano preset układu: ${preset.label}.`, 'ok');
+  };
+
+  const CURRENT_VERSION = '3.18.0';
   const [showVersionToast, setShowVersionToast] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
 
   useEffect(() => {
+    if (isCompanionMode) return;
     const checkTermsAndVersion = async () => {
       // 1. Sprawdzenie akceptacji regulaminu i licencji (wymagane przy 1. uruchomieniu oraz zmianie TERMS_VERSION)
       let needsTerms = false;
@@ -1768,6 +2083,7 @@ export default function App() {
   // ── MULTI-TAB BROADCASTCHANNEL 'saleplan-state' SUBSCRIPTION ──
   // Subscribe to BroadcastChannel 'saleplan-state' (odrębny od trybu 2 ekranów)
   useEffect(() => {
+    if (isCompanionMode) return;
     const unsub = multiTabStateService.subscribe((msg) => {
       if (msg.type === 'STATE_COMMITTED') {
         const localRev = multiTabStateService.getLocalRevision();
@@ -1782,7 +2098,7 @@ export default function App() {
       }
     });
     return () => unsub();
-  }, []);
+  }, [isCompanionMode]);
 
   const persistAppStateAndSchedWithConflictCheck = async (
     targetAppState: AppState,
@@ -1827,7 +2143,7 @@ export default function App() {
    * Wykonuje natychmiastowy zapis (flush) bieżącego stanu przez kolejkę z persistence (P3).
    */
   const flushNow = useCallback(async (): Promise<boolean> => {
-    if (!storageReadyRef.current || isLocked) return false;
+    if (isCompanionMode || !storageReadyRef.current || isLocked) return false;
     try {
       setSaveStatus('saving');
       const res = await persistAppStateAndSchedWithConflictCheck(
@@ -1854,7 +2170,7 @@ export default function App() {
       return false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Flush now reads latest data via stateRef and stable helper references
-  }, [isLocked]);
+  }, [isLocked, isCompanionMode]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -1977,7 +2293,7 @@ export default function App() {
 
   // Unified debounced save effect for appState and schedData
   useEffect(() => {
-    if (!storageReady || isLocked) return;
+    if (isCompanionMode || !storageReady || isLocked) return;
     // Skip changes where data references are identical to freshly hydrated state (Task 2)
     if (
       hydratedRef.current &&
@@ -2043,6 +2359,7 @@ export default function App() {
 
   // Force instant save on tab switch (skips first render mount via isFirstTabMount)
   useEffect(() => {
+    if (isCompanionMode) return;
     if (isFirstTabMount.current) {
       isFirstTabMount.current = false;
       return;
@@ -2084,6 +2401,7 @@ export default function App() {
 
   // Unload & lifecycle fallback to secure drafts instantly on visibilitychange, pagehide, and beforeunload
   useEffect(() => {
+    if (isCompanionMode) return;
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         flushNow().catch((err) => {
@@ -2141,11 +2459,11 @@ export default function App() {
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [flushNow, isLocked]);
+  }, [flushNow, isLocked, isCompanionMode]);
 
   // Sync archive immediately (low frequency, separate key)
   useEffect(() => {
-    if (!storageReady || isLocked || blockedWrites[STORAGE_KEYS.ARCHIVE] || isWriteBlocked(STORAGE_KEYS.ARCHIVE)) return;
+    if (isCompanionMode || !storageReady || isLocked || blockedWrites[STORAGE_KEYS.ARCHIVE] || isWriteBlocked(STORAGE_KEYS.ARCHIVE)) return;
     setStorageItem(STORAGE_KEYS.ARCHIVE, archive)
       .then(() => refreshStorageStats())
       .catch((e: unknown) => {
@@ -2154,11 +2472,11 @@ export default function App() {
         setSaveStatus('error');
         notify('Nie udało się zapisać archiwum w bazie danych!', 'err');
       });
-  }, [archive, storageReady, isLocked, blockedWrites, refreshStorageStats]);
+  }, [archive, storageReady, isLocked, blockedWrites, refreshStorageStats, isCompanionMode]);
 
   // Sync snapshots immediately
   useEffect(() => {
-    if (!storageReady || isLocked || blockedWrites[STORAGE_KEYS.SNAPSHOTS] || isWriteBlocked(STORAGE_KEYS.SNAPSHOTS)) return;
+    if (isCompanionMode || !storageReady || isLocked || blockedWrites[STORAGE_KEYS.SNAPSHOTS] || isWriteBlocked(STORAGE_KEYS.SNAPSHOTS)) return;
     setStorageItem(STORAGE_KEYS.SNAPSHOTS, snapshots)
       .then(() => refreshStorageStats())
       .catch((e: unknown) => {
@@ -2167,7 +2485,7 @@ export default function App() {
         setSaveStatus('error');
         notify('Nie udało się zapisać punktów przywracania!', 'err');
       });
-  }, [snapshots, storageReady, isLocked, blockedWrites, refreshStorageStats]);
+  }, [snapshots, storageReady, isLocked, blockedWrites, refreshStorageStats, isCompanionMode]);
 
   // ── UNDO / REDO STATE HANDLERS ──
   const pushToUndo = (stateToSave: SchedData) => {
@@ -2230,13 +2548,30 @@ export default function App() {
           handleRedo();
         }
       }
+
+      // Skróty klawiaturowe trybu dwóch ekranów (ETAP B3)
+      if (e.altKey && !isCmdOrCtrl) {
+        if ((e.code === 'Digit1' || e.key === '1') && !e.shiftKey) {
+          e.preventDefault();
+          window.focus();
+        } else if ((e.code === 'Digit2' || e.key === '2' || e.key === '@') && e.shiftKey) {
+          if (isCompanionActive) {
+            e.preventDefault();
+            handleExitDualScreen();
+          }
+        } else if ((e.code === 'Digit2' || e.key === '2') && !e.shiftKey) {
+          e.preventDefault();
+          void handleToggleDualScreen();
+        }
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [handleUndo, handleRedo, isPresentationMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleToggleDualScreen uses latest refs/state
+  }, [handleUndo, handleRedo, isPresentationMode, isCompanionActive, handleExitDualScreen]);
 
   // ── BRIDGING/IMPORT SESSIONS FROM ETAP 1 TO ETAP 2 ──
   const handleImportFromPlanKlas = async () => {
@@ -2966,7 +3301,10 @@ export default function App() {
   }
 
   return (
-    <div data-storage-ready={storageReady ? 'true' : 'false'} className={`flex flex-col h-screen w-screen bg-slate-100 font-sans overflow-hidden print:h-auto print:w-full print:overflow-visible print:block print:static ${isRestoring ? 'pointer-events-none select-none' : ''}`}>
+    <div
+      data-storage-ready={storageReady ? 'true' : 'false'}
+      className={`flex flex-col h-screen w-screen bg-slate-100 font-sans overflow-hidden print:h-auto print:w-full print:overflow-visible print:block print:static ${isRestoring ? 'pointer-events-none select-none' : ''} ${isCompanionActive && !isPresentationMode ? 'ring-2 ring-inset ring-indigo-500/80' : ''}`}
+    >
       <SWUpdateBanner flush={flushNow} onBeforeUpdate={flushNow} />
       <MultiTabRefreshBanner
         visible={showRefreshBanner}
@@ -3018,6 +3356,14 @@ export default function App() {
                   <span className="bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold px-1.5 py-0.5 rounded text-[9px] uppercase font-mono tracking-wide hidden sm:inline-block leading-none">
                     PWA App
                   </span>
+                  {isCompanionActive && (
+                    <span
+                      data-testid="screen-1-badge"
+                      className="bg-indigo-600 text-white border border-indigo-400/70 font-black px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider leading-none"
+                    >
+                      Ekran 1
+                    </span>
+                  )}
                 </div>
                 <p 
                   className="text-[10px] sm:text-xs text-slate-400 font-semibold mt-0.5 truncate max-w-[160px] sm:max-w-xs md:max-w-sm lg:max-w-md"
@@ -3294,31 +3640,82 @@ export default function App() {
                 )}
               </div>
 
-              {/* Przełącznik trybu pracy: Standardowo 1 ekran, 2 ekrany w trybie podziału na dwa okna (widoczny tylko po wykryciu >1 ekranu) */}
+              {/* Przełącznik trybu pracy: 1/2 ekrany + menu presetów układów */}
               {isMultiScreenAvailable && (
-                <button
-                  id="dual-screen-header-toggle-btn"
-                  onClick={handleToggleDualScreen}
-                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-black transition select-none cursor-pointer border shadow-2xs ${
-                    isCompanionActive
-                      ? 'bg-indigo-600 text-white border-indigo-500 shadow-indigo-900/50 ring-2 ring-indigo-400/50'
-                      : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-900 hover:border-slate-700'
-                  }`}
-                  title={
-                    isCompanionActive
-                      ? "Tryb dwóch ekranów jest aktywny! Kliknij, aby przywołać Okno Towarzyszące (Ekran 2) na wierzch."
-                      : "Wykryto 2 ekrany! Kliknij, aby podzielić program na dwa okna (Ekran 1: Plan Klas, Ekran 2: Matryca Sal i Płachta)."
-                  }
-                >
-                  <Monitor size={14} className={isCompanionActive ? 'text-amber-300 animate-pulse' : 'text-indigo-400'} />
-                  <span className="hidden xl:inline text-slate-400 font-medium">Tryb pracy:</span>
-                  <span className="font-extrabold tracking-tight">
-                    {isCompanionActive ? '2 Ekrany' : '1 Ekran'}
-                  </span>
-                  {isCompanionActive && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                <div className="relative flex items-center gap-0.5">
+                  <button
+                    id="dual-screen-header-toggle-btn"
+                    onClick={handleToggleDualScreen}
+                    className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-l-xl text-xs font-black transition select-none cursor-pointer border shadow-2xs ${
+                      isCompanionActive
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-indigo-900/50 ring-2 ring-indigo-400/50'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-900 hover:border-slate-700'
+                    }`}
+                    title={
+                      isCompanionActive
+                        ? 'Tryb dwóch ekranów jest aktywny! Alt+2 przywołuje Ekran 2, Alt+Shift+2 zamyka.'
+                        : 'Wykryto 2 ekrany! Kliknij (lub Alt+2), aby otworzyć Ekran 2.'
+                    }
+                  >
+                    <Monitor size={14} className={isCompanionActive ? 'text-amber-300 animate-pulse' : 'text-indigo-400'} />
+                    <span className="hidden xl:inline text-slate-400 font-medium">Tryb pracy:</span>
+                    <span className="font-extrabold tracking-tight">
+                      {isCompanionActive ? '2 Ekrany' : '1 Ekran'}
+                    </span>
+                    {isCompanionActive && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    id="dual-screen-presets-btn"
+                    onClick={() => setPresetsMenuOpen(prev => !prev)}
+                    aria-expanded={presetsMenuOpen}
+                    aria-label="Presety układu dwóch ekranów"
+                    className={`px-1.5 py-1.5 rounded-r-xl border text-xs transition cursor-pointer ${
+                      isCompanionActive
+                        ? 'bg-indigo-700 text-white border-indigo-500 hover:bg-indigo-600'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-900'
+                    }`}
+                    title="Wybierz preset układu dwóch ekranów"
+                  >
+                    <ChevronDown size={14} />
+                  </button>
+
+                  {presetsMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setPresetsMenuOpen(false)}
+                      />
+                      <div
+                        role="menu"
+                        aria-label="Presety układu dwóch ekranów"
+                        className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 z-50 space-y-0.5"
+                      >
+                        <div className="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-slate-800 mb-1">
+                          Presety układu (2 Ekrany)
+                        </div>
+                        {DUAL_SCREEN_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => void handleApplyDualScreenPreset(preset)}
+                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-indigo-600/30 transition cursor-pointer"
+                          >
+                            <span className="block text-xs font-extrabold text-white">{preset.label}</span>
+                            <span className="block text-[10px] text-slate-400">{preset.description}</span>
+                          </button>
+                        ))}
+                        <div className="border-t border-slate-800 mt-1 pt-1 px-2.5 py-1 text-[10px] text-slate-400 flex justify-between">
+                          <span>Alt+1 / Alt+2</span>
+                          <span>Alt+Shift+2 zamknij</span>
+                        </div>
+                      </div>
+                    </>
                   )}
-                </button>
+                </div>
               )}
 
               {/* Segmented Controls: Wstecz / Ponów / Pełen ekran / Tryb czytania */}
@@ -3447,6 +3844,76 @@ export default function App() {
         </header>
       )}
 
+      {/* ── OSTRZEŻENIE O ODŁĄCZENIU DRUGIEGO MONITORA ── */}
+      {monitorDisconnected && isCompanionActive && !isPresentationMode && (
+        <div
+          id="dual-screen-monitor-disconnected-banner"
+          role="alert"
+          className="bg-amber-600 text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold shrink-0 border-b border-amber-700 print:hidden"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle size={15} className="shrink-0" />
+            <span>Odłączono drugi monitor — Twoje dane są bezpieczne. Możesz wrócić do trybu jednego ekranu.</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExitDualScreen}
+              className="px-2.5 py-1 rounded-lg bg-white text-amber-900 hover:bg-amber-50 text-[11px] font-black cursor-pointer"
+            >
+              Wróć do trybu 1 ekranu
+            </button>
+            <button
+              type="button"
+              onClick={() => setMonitorDisconnected(false)}
+              className="px-1.5 py-1 text-white/90 hover:text-white cursor-pointer"
+              aria-label="Ukryj ostrzeżenie"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── CIENKI PASEK INFORMACYJNY TRYBU DWÓCH EKRANÓW ── */}
+      {isCompanionActive && !isPresentationMode && (
+        <div
+          id="dual-screen-status-bar"
+          className="bg-slate-900 border-b border-indigo-500/40 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200 shrink-0 print:hidden"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-extrabold text-indigo-300 tracking-tight">
+              <Monitor size={13} className="text-amber-300 shrink-0" />
+              Ekran 1 (Główny)
+            </span>
+            <span className="text-slate-600">•</span>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              Ekran 2 zsynchronizowany
+            </span>
+            <span className="hidden lg:inline text-[10px] text-slate-400 font-mono">
+              Alt+2: przywołaj • Alt+Shift+2: zamknij
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleDualScreen}
+              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold transition cursor-pointer"
+            >
+              Przywołaj Ekran 2
+            </button>
+            <button
+              type="button"
+              onClick={handleExitDualScreen}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-bold transition cursor-pointer"
+            >
+              Tryb 1 ekranu
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── GŁÓWNA STREFA ZAKŁADEK (RENDER) ── */}
       <div 
         id="app-main-workspace"
@@ -3471,122 +3938,105 @@ export default function App() {
                 onReset={() => handleRollbackToLastValid('Reset po błędzie widoku')}
                 fallbackTitle="Wystąpił nieoczekiwany błąd w module planu"
               >
-                {isCompanionActive ? (
-                  <DualScreenMasterView
-                    currentTab={currentTab}
+                {currentTab === 'kreator' && (
+                  <KreatorSzkoly
                     appState={appState}
-                    schedData={schedData}
-                    activeVariant={activeVariant}
-                    planVariants={planVariants}
                     onChangeAppState={handleUpdateAppState}
-                    onChangeSchedData={handleUpdateSchedData}
                     onNavigateToTab={(tab) => setCurrentTab(tab)}
-                    onSwitchVariant={handleSwitchVariant}
-                    onToggleSingleScreen={() => setIsCompanionActive(false)}
-                    onRecallCompanionWindow={() => handleToggleDualScreen()}
+                    archive={archive}
+                    onChangeArchive={handleUpdateArchive}
+                    schedData={schedData}
+                    onChangeSchedData={handleUpdateSchedData}
                   />
-                ) : (
-                  <>
-                    {currentTab === 'kreator' && (
-                      <KreatorSzkoly
-                        appState={appState}
-                        onChangeAppState={handleUpdateAppState}
-                        onNavigateToTab={(tab) => setCurrentTab(tab)}
-                        archive={archive}
-                        onChangeArchive={handleUpdateArchive}
-                        schedData={schedData}
-                        onChangeSchedData={handleUpdateSchedData}
-                      />
-                    )}
-                    {currentTab === 'plan_klas' && (
-                      <PlanKlas 
-                        appState={appState} 
-                        onChangeAppState={handleUpdateAppState} 
-                        onTransfer={() => {
-                          handleImportFromPlanKlas();
-                          setCurrentTab('plan_sal');
-                        }}
-                        presentationMode={isPresentationMode}
-                        initialTab="plan"
-                        activeVariant={activeVariant}
-                        onOpenVariantsModal={() => setShowVariantsModal(true)}
-                      />
-                    )}
-                    {currentTab === 'plan_sal' && (
-                      <PlanSal 
-                        appState={appState} 
-                        schedData={schedData} 
-                        onChangeAppState={handleUpdateAppState} 
-                        onChangeSchedData={handleUpdateSchedData} 
-                        onImportFromPlanKlas={handleImportFromPlanKlas}
-                        presentationMode={isPresentationMode}
-                      />
-                    )}
-                    {currentTab === 'dyzury' && (
-                      <Dyzury 
-                        appState={appState} 
-                        onChangeAppState={handleUpdateAppState} 
-                        schedData={schedData}
-                        onNavigateToTab={(tab) => setCurrentTab(tab as any)}
-                        presentationMode={isPresentationMode}
-                      />
-                    )}
-                    {currentTab === 'zastepstwa' && (
-                      <ZastepstwaDziennik 
-                        appState={appState} 
-                        schedData={schedData} 
-                        onChangeAppState={handleUpdateAppState} 
-                      />
-                    )}
-                    {currentTab === 'higiena_men' && (
-                      <AudytorHigienyMEN 
-                        appState={appState} 
-                        schedData={schedData} 
-                        onNavigateToTab={(tab) => setCurrentTab(tab as any)} 
-                      />
-                    )}
-                    {currentTab === 'eksport_raporty' && (
-                      <EksportIRaporty 
-                        appState={appState} 
-                        schedData={schedData} 
-                      />
-                    )}
-                    {currentTab === 'porownywarka_diff' && (
-                      <SplitScreenDiffViewer
-                        appState={appState}
-                        planVariants={planVariants}
-                        activeVariantId={activeVariantId}
-                        onUpdateVariants={handleSaveVariants}
-                        onApplyVariantToActive={(variant) => handleSwitchVariant(variant.id)}
-                        onBackToMain={() => setCurrentTab('plan_klas')}
-                      />
-                    )}
-                    {currentTab === 'wydruki' && (
-                      <Wydruki 
-                        appState={appState} 
-                        schedData={schedData}
-                        onNavigateToTab={(tab) => setCurrentTab(tab as any)}
-                      />
-                    )}
-                    {currentTab === 'statystyki' && (
-                      <Statystyki 
-                        appState={appState} 
-                        schedData={schedData}
-                        historyLogs={historyLogs}
-                        onClearHistoryLogs={() => setHistoryLogs([])}
-                        onNavigateToTab={(tab) => setCurrentTab(tab as any)}
-                      />
-                    )}
-                    {currentTab === 'ustawienia_generatorow' && (
-                      <UstawieniaGeneratorow 
-                        appState={appState} 
-                        onChangeAppState={handleUpdateAppState} 
-                      />
-                    )}
-                    {currentTab === 'o_programie' && (
-                      <OProgramie initialTab={oProgramieTab} />
-                    )}
-                  </>
+                )}
+                {currentTab === 'plan_klas' && (
+                  <PlanKlas 
+                    appState={appState} 
+                    onChangeAppState={handleUpdateAppState} 
+                    onTransfer={() => {
+                      handleImportFromPlanKlas();
+                      setCurrentTab('plan_sal');
+                    }}
+                    presentationMode={isPresentationMode}
+                    initialTab="plan"
+                    activeVariant={activeVariant}
+                    onOpenVariantsModal={() => setShowVariantsModal(true)}
+                    isCompanionActive={isCompanionActive}
+                  />
+                )}
+                {currentTab === 'plan_sal' && (
+                  <PlanSal 
+                    appState={appState} 
+                    schedData={schedData} 
+                    onChangeAppState={handleUpdateAppState} 
+                    onChangeSchedData={handleUpdateSchedData} 
+                    onImportFromPlanKlas={handleImportFromPlanKlas}
+                    presentationMode={isPresentationMode}
+                  />
+                )}
+                {currentTab === 'dyzury' && (
+                  <Dyzury 
+                    appState={appState} 
+                    onChangeAppState={handleUpdateAppState} 
+                    schedData={schedData}
+                    onNavigateToTab={(tab) => setCurrentTab(tab as any)}
+                    presentationMode={isPresentationMode}
+                  />
+                )}
+                {currentTab === 'zastepstwa' && (
+                  <ZastepstwaDziennik 
+                    appState={appState} 
+                    schedData={schedData} 
+                    onChangeAppState={handleUpdateAppState} 
+                  />
+                )}
+                {currentTab === 'higiena_men' && (
+                  <AudytorHigienyMEN 
+                    appState={appState} 
+                    schedData={schedData} 
+                    onNavigateToTab={(tab) => setCurrentTab(tab as any)} 
+                  />
+                )}
+                {currentTab === 'eksport_raporty' && (
+                  <EksportIRaporty 
+                    appState={appState} 
+                    schedData={schedData} 
+                  />
+                )}
+                {currentTab === 'porownywarka_diff' && (
+                  <SplitScreenDiffViewer
+                    appState={appState}
+                    planVariants={planVariants}
+                    activeVariantId={activeVariantId}
+                    onUpdateVariants={handleSaveVariants}
+                    onApplyVariantToActive={(variant) => handleSwitchVariant(variant.id)}
+                    onBackToMain={() => setCurrentTab('plan_klas')}
+                  />
+                )}
+                {currentTab === 'wydruki' && (
+                  <Wydruki 
+                    appState={appState} 
+                    schedData={schedData}
+                    onNavigateToTab={(tab) => setCurrentTab(tab as any)}
+                  />
+                )}
+                {currentTab === 'statystyki' && (
+                  <Statystyki 
+                    appState={appState} 
+                    schedData={schedData}
+                    historyLogs={historyLogs}
+                    onClearHistoryLogs={() => setHistoryLogs([])}
+                    onNavigateToTab={(tab) => setCurrentTab(tab as any)}
+                  />
+                )}
+                {currentTab === 'ustawienia_generatorow' && (
+                  <UstawieniaGeneratorow 
+                    appState={appState} 
+                    onChangeAppState={handleUpdateAppState} 
+                  />
+                )}
+                {currentTab === 'o_programie' && (
+                  <OProgramie initialTab={oProgramieTab} />
                 )}
               </ErrorBoundary>
             </Suspense>
@@ -3936,9 +4386,9 @@ export default function App() {
                     <X size={15} />
                   </button>
                 </div>
-                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.17.1!</h4>
+                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.18.0!</h4>
                 <p className="text-[10.5px] text-slate-400 font-medium leading-relaxed">
-                  Bezpieczny tryb kodów QR bez danych demo, rzeczywista akceptacja regulaminu z wersjonowaniem dokumentów ({TERMS_VERSION}), ujednolicona Darmowa Licencja Szkolno-Prywatna oraz aktualizacja narzędzi dev.
+                  Stabilny tryb dwóch ekranów: usunięta pętla handshake i lekki heartbeat PING/PONG, jeden pisarz bazy danych, poprawione wykrywanie monitorów oraz niezależna nawigacja Ekranu 2 z przełącznikiem „Śledź Ekran 1”.
                 </p>
                 <div className="pt-2 flex items-center gap-2">
                   <button

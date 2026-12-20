@@ -11,7 +11,7 @@ import {
 import { esc, hexRgba, uid, subjectAbbr, genAbbr } from '../utils';
 import { 
   User, BookOpen, Layers, MapPin, Plus, Trash2, Edit3, Check, RefreshCw, X, Calendar, Filter, Users, Settings, Info, Sparkles, CheckCircle, Award, Zap, RotateCcw, Ban,
-  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, ChevronLeft, ChevronRight, GripVertical, Search, Lock, Unlock, ArrowLeftRight, Undo2, Redo2
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, ChevronLeft, ChevronRight, GripVertical, Search, Lock, Unlock, ArrowLeftRight, Undo2, Redo2, Monitor
 } from 'lucide-react';
 import PlanGenerator from './PlanGenerator';
 import SwapAssistantModal, { SwapSlotItem } from './SwapAssistantModal';
@@ -58,6 +58,7 @@ interface PlanKlasProps {
   initialStudentId?: string | null;
   activeVariant?: PlanVariant | null;
   onOpenVariantsModal?: () => void;
+  isCompanionActive?: boolean;
 }
 
 export default function PlanKlas({ 
@@ -68,7 +69,8 @@ export default function PlanKlas({
   initialTab = 'plan',
   initialStudentId = null,
   activeVariant = null,
-  onOpenVariantsModal
+  onOpenVariantsModal,
+  isCompanionActive = false
 }: PlanKlasProps) {
   const pl = appState.planLekcji;
 
@@ -3536,7 +3538,7 @@ export default function PlanKlas({
                                 onDragOver={(e) => e.preventDefault()}
                                 onDrop={() => handleDropOnCell(dayIndex, hourIndex)}
                                 onMouseEnter={() => {
-                                  if (dualScreenService.isCompanionWindowActive()) {
+                                  if (isCompanionActive || dualScreenService.isCompanionWindowActive()) {
                                     dualScreenService.sendMessage({
                                       type: 'PLAN_KLAS_HIGHLIGHT',
                                       payload: {
@@ -5258,6 +5260,29 @@ export default function PlanKlas({
                   </div>
                 </div>
 
+                {isCompanionActive && (
+                  <div
+                    id="plan-klas-dual-screen-pool-panel"
+                    className="rounded-lg border border-indigo-200 bg-indigo-50/80 p-2 space-y-1.5"
+                  >
+                    <div className="flex items-center gap-1.5 text-[10px] font-extrabold text-indigo-800">
+                      <Monitor size={12} className="shrink-0 text-indigo-600" />
+                      <span>Tryb 2 Ekrany — pula lekcji</span>
+                    </div>
+                    <p className="text-[10px] text-indigo-700 leading-snug">
+                      Kliknij przydział poniżej, aby wysłać go do wstawienia na Ekranie 2.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowGenerator(true)}
+                      className="w-full px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition"
+                    >
+                      <Sparkles size={11} />
+                      Generuj plan (PlanGenerator)
+                    </button>
+                  </div>
+                )}
+
                 {viewMode === 'all' && (
                   <div>
                     <label className="block text-[9px] font-bold text-indigo-850 uppercase tracking-wider mb-1">Klasa (filtr przydziałów):</label>
@@ -5378,7 +5403,31 @@ export default function PlanKlas({
                         if (touchScrollDetectedRef.current || (lastScrollTimeRef.current && Date.now() - lastScrollTimeRef.current < 200)) {
                           return;
                         }
-                        setSelectedAssignmentId(isSelected ? null : a.id);
+                        const nextSelected = isSelected ? null : a.id;
+                        setSelectedAssignmentId(nextSelected);
+                        if (nextSelected && (isCompanionActive || dualScreenService.isCompanionWindowActive())) {
+                          dualScreenService.sendMessage({
+                            type: 'SELECT_LESSON_POOL',
+                            payload: {
+                              assignmentId: a.id,
+                              classId: a.classId,
+                              className: targetClass?.name || a.classId,
+                              subjectId: a.subjectId,
+                              subjectName: s?.name || '',
+                              subjectShort: s?.short || '',
+                              subjectColor: s?.color || '#3b82f6',
+                              teacherAbbr: t?.abbr || '',
+                              totalHours: a.hoursPerWeek || 0,
+                              remainingHours: Math.max(0, (a.hoursPerWeek || 0) - placed)
+                            },
+                            timestamp: Date.now()
+                          });
+                          dualScreenService.sendMessage({
+                            type: 'FOCUS_CHANGE',
+                            payload: { kind: 'class', id: a.classId },
+                            timestamp: Date.now()
+                          });
+                        }
                       }}
                       onContextMenu={(e) => e.preventDefault()}
                       className={`p-2.5 rounded-xl border transition-all select-none group relative overflow-hidden touch-pan-y ${

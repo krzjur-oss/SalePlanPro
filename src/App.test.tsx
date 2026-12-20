@@ -40,9 +40,9 @@ describe('App Smoke & Security State Tests', () => {
     vi.restoreAllMocks();
     localStorage.setItem(
       STORAGE_KEYS.TERMS_ACCEPTED,
-      JSON.stringify({ accepted: true, version: '3.17.1', termsVersion: TERMS_VERSION })
+      JSON.stringify({ accepted: true, version: '3.18.0', termsVersion: TERMS_VERSION })
     );
-    localStorage.setItem(STORAGE_KEYS.LAST_SEEN_VERSION, '3.17.1');
+    localStorage.setItem(STORAGE_KEYS.LAST_SEEN_VERSION, '3.18.0');
   });
 
   it('renders App cleanly in unencrypted mode (smoke test)', async () => {
