@@ -4,13 +4,15 @@
  * Opis: Układanie, automatyczna optymalizacja i kontrola dyżurów na przerwach, nadzór szatni WF oraz ochrona klas pierwszych.
  */
 
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { AppState, MiejsceDyzuru, Przerwa, DyzurEntry, DyzuryState, SchedData, SchedCell, Teacher, SupportStaff } from '../types';
 import { esc, colKey, flattenColumns, uid } from '../utils';
 import { 
   Shield, Timer, RefreshCcw, Trash2, Edit3, Plus, Settings, Check, HelpCircle,
-  ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, GripVertical, ArrowUpDown, SlidersHorizontal
+  ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, GripVertical, ArrowUpDown, SlidersHorizontal,
+  ZoomIn, ZoomOut, RotateCcw
 } from 'lucide-react';
+import { useFitScale } from '../hooks/useFitScale';
 import { 
   calculateAdaptationDuties, 
   getTeacherAdaptationDuty, 
@@ -47,15 +49,26 @@ import { isPlanRoomsOutOfSync } from '../utils/planSyncHash';
 export type { DutyPerson };
 export const NON_TEACHING_ROLE_NAMES = DUTY_NON_TEACHING_ROLE_NAMES;
 
+export const COMPANION_DYZURY_FIT_KEY = 'saleplan_companion_dyzury_fit';
+
 interface DyzuryProps {
   appState: AppState;
   onChangeAppState: (newState: AppState) => void;
   schedData: SchedData;
   onNavigateToTab?: (tab: string) => void;
   presentationMode?: boolean;
+  variant?: 'main' | 'companion';
 }
 
-export default function Dyzury({ appState, onChangeAppState, schedData, onNavigateToTab, presentationMode = false }: DyzuryProps) {
+export default function Dyzury({
+  appState,
+  onChangeAppState,
+  schedData,
+  onNavigateToTab,
+  presentationMode = false,
+  variant = 'main',
+}: DyzuryProps) {
+  const isCompanion = variant === 'companion';
   const dyz = appState.dyzury;
   const isRoomsOutOfSync = useMemo(() => isPlanRoomsOutOfSync(appState), [appState]);
 
@@ -67,7 +80,41 @@ export default function Dyzury({ appState, onChangeAppState, schedData, onNaviga
     }
   }, [presentationMode, activeTab]);
   const [activeDay, setActiveDay] = useState<number>(0);
-  const [showStatsSidebar, setShowStatsSidebar] = useState<boolean>(true);
+  const [showStatsSidebar, setShowStatsSidebar] = useState<boolean>(!isCompanion);
+  const [companionAutoFit, setCompanionAutoFit] = useState<boolean>(() => {
+    if (!isCompanion) return false;
+    try {
+      const saved = localStorage.getItem(COMPANION_DYZURY_FIT_KEY);
+      if (saved === 'false') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+  const [companionZoom, setCompanionZoom] = useState<number>(1);
+  const rosterContainerRef = useRef<HTMLDivElement>(null);
+  const rosterTableRef = useRef<HTMLTableElement>(null);
+  const fit = useFitScale(rosterContainerRef, rosterTableRef, isCompanion && companionAutoFit, {
+    padding: 16,
+    maxScale: 1,
+    minScale: 0.55,
+    fit: 'width',
+  });
+  const effectiveCompanionScale = companionAutoFit ? (fit.scale ?? 1) : companionZoom;
+  const isDyzuryTooNarrow =
+    isCompanion &&
+    companionAutoFit &&
+    fit.rawScale !== undefined &&
+    fit.rawScale < 0.55;
+
+  const updateCompanionAutoFit = (next: boolean) => {
+    setCompanionAutoFit(next);
+    try {
+      localStorage.setItem(COMPANION_DYZURY_FIT_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [statsRoleFilter, setStatsRoleFilter] = useState<'all' | 'teaching' | 'non_teaching' | 'support_staff'>('all');
   const [draggedTeacher, setDraggedTeacher] = useState<{ miejsceId: string; przerwa: number; slotIdx: number } | null>(null);
   const [unfilledWarning, setUnfilledWarning] = useState<UnfilledDutySlot[] | null>(null);
@@ -1219,9 +1266,105 @@ export default function Dyzury({ appState, onChangeAppState, schedData, onNaviga
             <div className={`bg-white border border-slate-200 rounded-xl shadow-sm p-4 min-w-0 w-full ${
               presentationMode || !showStatsSidebar ? 'lg:col-span-4' : 'lg:col-span-3'
             }`}>
+              {isCompanion && dyz.miejsca.length > 0 && (
+                <div
+                  data-testid="dyzury-companion-toolbar"
+                  className="mb-3 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      aria-pressed={companionAutoFit}
+                      onClick={() => {
+                        if (companionAutoFit) {
+                          setCompanionZoom(effectiveCompanionScale);
+                          updateCompanionAutoFit(false);
+                        } else {
+                          updateCompanionAutoFit(true);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer border ${
+                        companionAutoFit
+                          ? 'bg-purple-600 border-purple-600 text-white shadow-2xs'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Dopasuj do ekranu
+                    </button>
+                    {isDyzuryTooNarrow && (
+                      <span
+                        data-testid="dyzury-too-narrow-hint"
+                        className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md truncate"
+                      >
+                        Zbyt wiele miejsc – przewiń poziomo lub ukryj kolumny
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanionZoom(Math.max(0.4, effectiveCompanionScale - 0.1));
+                        updateCompanionAutoFit(false);
+                      }}
+                      className="p-1 hover:bg-slate-100 rounded text-slate-600 hover:text-slate-900 cursor-pointer"
+                      title="Oddal (Zoom -)"
+                    >
+                      <ZoomOut size={14} />
+                    </button>
+                    <span className="text-[11px] font-mono font-bold text-slate-700 px-1">
+                      {Math.round(effectiveCompanionScale * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanionZoom(Math.min(1.5, effectiveCompanionScale + 0.1));
+                        updateCompanionAutoFit(false);
+                      }}
+                      className="p-1 hover:bg-slate-100 rounded text-slate-600 hover:text-slate-900 cursor-pointer"
+                      title="Przybliż (Zoom +)"
+                    >
+                      <ZoomIn size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanionZoom(1);
+                        updateCompanionAutoFit(false);
+                      }}
+                      className="p-1 hover:bg-slate-100 rounded text-slate-600 hover:text-slate-900 cursor-pointer"
+                      title="Resetuj zoom (100%)"
+                    >
+                      <RotateCcw size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
               {dyz.miejsca.length > 0 ? (
-                <div className="overflow-x-auto w-full custom-scrollbar pb-3 rounded-lg border border-slate-200/80 bg-white">
+                <div
+                  ref={rosterContainerRef}
+                  data-testid="dyzury-roster-container"
+                  className={`overflow-auto w-full min-w-0 custom-scrollbar pb-3 rounded-lg border border-slate-200/80 bg-white ${
+                    isCompanion ? 'max-h-[calc(100vh-220px)] p-2' : 'max-h-[72vh]'
+                  }`}
+                >
+                  <div
+                    data-testid="dyzury-scale-box"
+                    style={isCompanion ? {
+                      width: fit.size.width ? fit.size.width * effectiveCompanionScale : undefined,
+                      height: fit.size.height ? fit.size.height * effectiveCompanionScale : undefined,
+                    } : undefined}
+                    className={isCompanion ? 'shrink-0 mx-auto' : undefined}
+                  >
+                    <div
+                      style={isCompanion ? {
+                        transform: `scale(${effectiveCompanionScale})`,
+                        transformOrigin: 'top left',
+                        width: 'max-content',
+                      } : undefined}
+                    >
                   <table 
+                    ref={rosterTableRef}
                     className="w-full border-collapse text-xs"
                     style={{ minWidth: `${Math.max(680, dyz.miejsca.length * 160 + 200)}px` }}
                   >
@@ -1432,6 +1575,8 @@ export default function Dyzury({ appState, onChangeAppState, schedData, onNaviga
                       ))}
                     </tbody>
                   </table>
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="p-8 text-center text-slate-400 text-xs">Brak zdefiniowanych miejsc dyżurowania. Przejdź do zakładki „Miejsca Dyżurowania”, aby dodać pierwsze punkty.</div>

@@ -59,7 +59,8 @@ const PlanVariantsModal = lazyWithRetry(() => import('./components/PlanVariantsM
 const CompanionWindowView = lazyWithRetry(() => import('./components/CompanionWindowView'));
 import { SWUpdateBanner } from './components/SWUpdateBanner';
 import ConfirmDialogModal from './components/ConfirmDialogModal';
-import { requestConfirm } from './services/confirmDialog';
+import { requestAlert, requestConfirm } from './services/confirmDialog';
+import { COMPANION_PERM_HINT_SESSION_KEY } from './services/dualScreenService';
 import { multiTabStateService } from './services/multiTabStateService';
 import MultiTabConflictModal from './components/MultiTabConflictModal';
 import { MultiTabRefreshBanner } from './components/MultiTabRefreshBanner';
@@ -1803,16 +1804,39 @@ export default function App() {
 
   const handleToggleDualScreen = async () => {
     if (isCompanionActive) {
-      dualScreenService.openCompanionWindow(currentTab);
+      void dualScreenService.openCompanionWindow(currentTab);
       notify('Przeniesiono fokus na Drugi Ekran (Okno Towarzyszące).', 'info');
-    } else {
-      const win = await dualScreenService.openCompanionWindow(currentTab);
-      if (win) {
-        markCompanionSeen();
-        notify('Włączono tryb 2 ekranów! Drugie okno z Matrycą Sal i Płachtą zostało otwarte na drugim monitorze.', 'ok');
-      } else {
-        notify('Przeglądarka zablokowała otwarcie drugiego okna. Zezwól na pop-upy w pasku adresu.', 'err');
+      return;
+    }
+    // Przy pierwszym kliknięciu (gest użytkownika) pozyskaj dane o monitorach, jeśli brak ich w pamięci
+    if (!dualScreenService.hasCachedScreenDetails()) {
+      await dualScreenService.requestScreenPermission();
+    }
+    const win = await dualScreenService.openCompanionWindow(currentTab);
+    if (win) {
+      markCompanionSeen();
+      notify('Włączono tryb 2 ekranów! Drugie okno zostało otwarte.', 'ok');
+      if (dualScreenService.wasPermissionDenied()) {
+        let alreadyShown = false;
+        try {
+          alreadyShown = sessionStorage.getItem(COMPANION_PERM_HINT_SESSION_KEY) === 'true';
+          if (!alreadyShown) {
+            sessionStorage.setItem(COMPANION_PERM_HINT_SESSION_KEY, 'true');
+          }
+        } catch {
+          alreadyShown = false;
+        }
+        if (!alreadyShown) {
+          void requestAlert({
+            title: 'Uprawnienia do zarządzania oknami',
+            message:
+              'Okno Ekranu 2 otworzyło się na głównym monitorze. Przeciągnij je na drugi monitor i naciśnij F11 (pełny ekran) lub zezwól programowi na zarządzanie oknami w ustawieniach witryny (dotyczy również zainstalowanej aplikacji PWA).',
+            tone: 'info',
+          });
+        }
       }
+    } else {
+      notify('Przeglądarka zablokowała otwarcie drugiego okna. Zezwól na pop-upy w pasku adresu.', 'err');
     }
   };
 
@@ -1852,7 +1876,7 @@ export default function App() {
     notify(`Zastosowano preset układu: ${preset.label}.`, 'ok');
   };
 
-  const CURRENT_VERSION = '3.18.0';
+  const CURRENT_VERSION = '3.18.1';
   const [showVersionToast, setShowVersionToast] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
 
@@ -4386,7 +4410,7 @@ export default function App() {
                     <X size={15} />
                   </button>
                 </div>
-                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.18.0!</h4>
+                <h4 className="text-xs font-black tracking-tight text-slate-100">SalePlan Pro v3.18.1!</h4>
                 <p className="text-[10.5px] text-slate-400 font-medium leading-relaxed">
                   Stabilny tryb dwóch ekranów: usunięta pętla handshake i lekki heartbeat PING/PONG, jeden pisarz bazy danych, poprawione wykrywanie monitorów oraz niezależna nawigacja Ekranu 2 z przełącznikiem „Śledź Ekran 1”.
                 </p>

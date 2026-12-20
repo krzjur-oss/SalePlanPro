@@ -3,6 +3,8 @@ import {
   DualScreenManager,
   FORCE_DUAL_SCREEN_KEY,
   COMPANION_SCREEN_LABEL_KEY,
+  COMPANION_SCREEN_PREF_KEY,
+  selectTargetScreen,
 } from './dualScreenService';
 
 function setMockScreen(props: Record<string, unknown>) {
@@ -223,5 +225,86 @@ describe('dualScreenService (ETAP A3)', () => {
     });
     screensChangeRef.current?.();
     expect(manager.getIsMultiScreenAvailable()).toBe(true);
+  });
+
+  it('wybiera monitor niegłówny, gdy dwa monitory mają identyczny label (pierwszy jest główny)', () => {
+    const screens = [
+      { isPrimary: true, label: 'DELL P2419H', left: 0, top: 0, width: 1920, height: 1080, availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040 },
+      { isPrimary: false, label: 'DELL P2419H', left: 1920, top: 0, width: 1920, height: 1080, availLeft: 1920, availTop: 0, availWidth: 1920, availHeight: 1040 },
+    ];
+    // Nawet gdy zapisany był główny monitor o tym samym labelu, wybór musi trafić na niegłówny
+    const target = selectTargetScreen(screens, {
+      label: 'DELL P2419H',
+      left: 0,
+      top: 0,
+      width: 1920,
+      height: 1080,
+      isPrimary: true,
+    }, 'DELL P2419H');
+    expect(target).toBe(screens[1]);
+  });
+
+  it('gdy zapisana geometria nie istnieje, wybiera pierwszy niegłówny monitor; przy jednym monitorze zwraca ten jeden', () => {
+    const homeSaved = { label: 'Dom', left: 2560, top: 0, width: 2560, height: 1440, isPrimary: false };
+    const schoolScreens = [
+      { isPrimary: true, label: 'Laptop', left: 0, top: 0, width: 1366, height: 768 },
+      { isPrimary: false, label: 'Tablica', left: 1366, top: 0, width: 1920, height: 1080 },
+    ];
+    expect(selectTargetScreen(schoolScreens, homeSaved)).toBe(schoolScreens[1]);
+
+    const single = [{ isPrimary: true, label: 'Jedyny', left: 0, top: 0, width: 1920, height: 1080 }];
+    expect(selectTargetScreen(single, homeSaved)).toBe(single[0]);
+  });
+
+  it('gdy ScreenDetails są już w pamięci podręcznej, window.open dostaje geometrię drugiego monitora synchronicznie', async () => {
+    const mockWin = {
+      closed: false,
+      screenX: 1920,
+      screenY: 0,
+      outerWidth: 1920,
+      outerHeight: 1080,
+      focus: vi.fn(),
+      moveTo: vi.fn(),
+      resizeTo: vi.fn(),
+      close: vi.fn(),
+    } as unknown as Window;
+
+    const openSpy = vi.fn<typeof window.open>(() => mockWin);
+    window.open = openSpy;
+
+    (window as { getScreenDetails?: unknown }).getScreenDetails = vi.fn(async () => ({
+      screens: [
+        { isPrimary: true, label: 'SameLabel', left: 0, top: 0, width: 1920, height: 1080, availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040 },
+        { isPrimary: false, label: 'SameLabel', left: 1920, top: 0, width: 1920, height: 1080, availLeft: 1920, availTop: 0, availWidth: 1920, availHeight: 1080 },
+      ],
+    }));
+
+    manager = new DualScreenManager();
+    await manager.requestScreenPermission();
+    expect(manager.hasCachedScreenDetails()).toBe(true);
+
+    const openPromise = manager.openCompanionWindow('plan_klas');
+    // Synchronicznie w tym samym wywołaniu
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    const features = String(openSpy.mock.calls[0]?.[2] ?? '');
+    expect(features).toContain('left=1920');
+    expect(features).toContain('top=0');
+    expect(features).toContain('width=1920');
+    expect(features).toContain('height=1080');
+
+    await openPromise;
+    const saved = JSON.parse(localStorage.getItem(COMPANION_SCREEN_PREF_KEY) || '{}');
+    expect(saved.left).toBe(1920);
+    expect(saved.isPrimary).toBe(false);
+  });
+
+  it('odrzucenie getScreenDetails ustawia flagę wasPermissionDenied()', async () => {
+    (window as { getScreenDetails?: unknown }).getScreenDetails = vi.fn(async () => {
+      throw new Error('Permission denied');
+    });
+
+    manager = new DualScreenManager();
+    await manager.requestScreenPermission();
+    expect(manager.wasPermissionDenied()).toBe(true);
   });
 });

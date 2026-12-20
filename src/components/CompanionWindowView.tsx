@@ -19,6 +19,7 @@ import {
   acquireCompanionInstanceLock,
 } from '../services/dualScreenService';
 import { applyRecordDiff, diffRecordKeys, RecordKeyDiff } from '../utils/dualScreenDiff';
+import { useFitScale } from '../hooks/useFitScale';
 import { 
   STORAGE_KEYS, getStorageItemSync 
 } from '../services/dbStorage';
@@ -277,6 +278,24 @@ export default function CompanionWindowView({
         setIsDuplicateInstance(true);
       }
     });
+  }, []);
+
+  // Zapamiętywanie ręcznego przeniesienia okna towarzyszącego na inny monitor (debounce 800 ms)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handleRememberMonitor = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        const cx = (window.screenX || 0) + (window.outerWidth || window.innerWidth || 0) / 2;
+        const cy = (window.screenY || 0) + (window.outerHeight || window.innerHeight || 0) / 2;
+        void dualScreenService.saveScreenForPoint?.(cx, cy);
+      }, 800);
+    };
+    window.addEventListener('resize', handleRememberMonitor);
+    return () => {
+      window.removeEventListener('resize', handleRememberMonitor);
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
   // Skróty klawiaturowe na Ekranie 2: Alt+1 (Ekran 1), Alt+Shift+2 (zamknij Ekran 2)
@@ -774,7 +793,6 @@ export default function CompanionWindowView({
     return (saved === 'compact' || saved === 'normal') ? saved : 'compact';
   });
   const [zoomPercent, setZoomPercent] = useState<number>(100);
-  const [autoScale, setAutoScale] = useState<number>(1);
   const [hoveredCellInfo, setHoveredCellInfo] = useState<{
     roomName: string;
     categoryType: string;
@@ -798,49 +816,12 @@ export default function CompanionWindowView({
     localStorage.setItem('saleplan_companion_cell_density', cellDensity);
   }, [cellDensity]);
 
-  // Automatyczne obliczanie współczynnika skali w czasie rzeczywistym
-  useEffect(() => {
-    if (!fitToScreen || !containerRef.current || !tableRef.current) {
-      setAutoScale(1);
-      return;
-    }
-
-    const calculateScale = () => {
-      if (!containerRef.current || !tableRef.current) return;
-      const cWidth = containerRef.current.clientWidth - 20; // margines bezpieczeństwa
-      const cHeight = containerRef.current.clientHeight - 20;
-
-      const tWidth = tableRef.current.offsetWidth;
-      const tHeight = tableRef.current.offsetHeight;
-
-      if (cWidth > 40 && cHeight > 40 && tWidth > 40 && tHeight > 40) {
-        const scaleX = cWidth / tWidth;
-        const scaleY = cHeight / tHeight;
-        // Bierzemy mniejszą wartość, aby zagwarantować 100% zmieszczenia w pionie I w poziomie
-        const minScale = Math.min(scaleX, scaleY);
-        setAutoScale(Math.max(0.1, Math.min(1.5, minScale)));
-      }
-    };
-
-    calculateScale();
-    const timer = setTimeout(calculateScale, 120);
-
-    const observer = new ResizeObserver(() => {
-      calculateScale();
-    });
-
-    if (containerRef.current) observer.observe(containerRef.current);
-    if (tableRef.current) observer.observe(tableRef.current);
-    window.addEventListener('resize', calculateScale);
-
-    return () => {
-      clearTimeout(timer);
-      observer.disconnect();
-      window.removeEventListener('resize', calculateScale);
-    };
-  }, [fitToScreen, filteredRooms.length, hoursList.length, selectedDayFilter, cellDensity]);
-
-  const effectiveScale = fitToScreen ? autoScale * (zoomPercent / 100) : (zoomPercent / 100);
+  const matrixFit = useFitScale(containerRef, tableRef, fitToScreen, {
+    padding: 16,
+    maxScale: 1.5,
+    minScale: 0.1,
+  });
+  const effectiveScale = fitToScreen ? (matrixFit.scale ?? 1) : (zoomPercent / 100);
 
   return (
     <div className="flex flex-col h-screen w-screen app-workspace-canvas font-sans overflow-hidden select-none ring-2 ring-inset ring-amber-400/90">
@@ -1184,6 +1165,7 @@ export default function CompanionWindowView({
               appState={appState}
               onChangeAppState={handleUpdateDuties}
               schedData={schedData}
+              variant="companion"
             />
           </div>
         )}
@@ -1353,8 +1335,13 @@ export default function CompanionWindowView({
               <div className="flex items-center gap-2.5 flex-wrap">
                 <button
                   onClick={() => {
-                    setFitToScreen(prev => !prev);
-                    if (!fitToScreen) setZoomPercent(100);
+                    if (fitToScreen) {
+                      setZoomPercent(Math.round(effectiveScale * 100));
+                      setFitToScreen(false);
+                    } else {
+                      setFitToScreen(true);
+                      setZoomPercent(100);
+                    }
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-black transition flex items-center gap-2 cursor-pointer border ${
                     fitToScreen
@@ -1375,7 +1362,10 @@ export default function CompanionWindowView({
                 {/* Kontrolki ręcznego zoomu */}
                 <div className="flex items-center bg-white border border-slate-300 rounded-lg p-0.5 text-xs font-bold text-slate-700 shadow-2xs">
                   <button
-                    onClick={() => setZoomPercent(z => Math.max(20, z - 10))}
+                    onClick={() => {
+                      setZoomPercent(Math.max(20, Math.round(effectiveScale * 100) - 10));
+                      setFitToScreen(false);
+                    }}
                     className="p-1 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded transition cursor-pointer"
                     title="Zmniejsz powiększenie (-10%)"
                   >
@@ -1385,14 +1375,20 @@ export default function CompanionWindowView({
                     {Math.round(effectiveScale * 100)}%
                   </span>
                   <button
-                    onClick={() => setZoomPercent(z => Math.min(250, z + 10))}
+                    onClick={() => {
+                      setZoomPercent(Math.min(250, Math.round(effectiveScale * 100) + 10));
+                      setFitToScreen(false);
+                    }}
                     className="p-1 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded transition cursor-pointer"
                     title="Zwiększ powiększenie (+10%)"
                   >
                     <ZoomIn size={13} />
                   </button>
                   <button
-                    onClick={() => setZoomPercent(100)}
+                    onClick={() => {
+                      setZoomPercent(100);
+                      setFitToScreen(false);
+                    }}
                     className="ml-1 px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 hover:text-slate-900 rounded text-[10px] font-mono transition cursor-pointer flex items-center gap-1"
                     title="Zresetuj powiększenie do 100%"
                   >
@@ -1551,7 +1547,7 @@ export default function CompanionWindowView({
             {/* TABELA MATRYCY SAL (JASNY PROJEKT IDENTYCZNY ZE STYLEM SIATKI PLANU KLAS) */}
             <div 
               ref={containerRef}
-              className={`flex-1 ${fitToScreen ? 'overflow-hidden' : 'overflow-auto'} bg-slate-100 p-2 sm:p-3 relative`}
+              className={`flex-1 min-h-0 min-w-0 flex items-start justify-center ${fitToScreen ? 'overflow-hidden' : 'overflow-auto'} bg-slate-100 p-2 relative`}
             >
               {filteredRooms.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-slate-500 p-8 border border-dashed border-slate-300 bg-white rounded-2xl shadow-xs">
@@ -1560,16 +1556,23 @@ export default function CompanionWindowView({
                   <span className="text-xs text-slate-500 mt-1">Włącz co najmniej jedną z kategorii sal na pasku u góry.</span>
                 </div>
               ) : (
-                <div 
+                <div
+                  data-testid="rooms-matrix-scale-box"
                   style={{
-                    transform: `scale(${effectiveScale})`,
-                    transformOrigin: 'top left',
-                    width: 'max-content',
+                    width: matrixFit.size.width ? matrixFit.size.width * effectiveScale : undefined,
+                    height: matrixFit.size.height ? matrixFit.size.height * effectiveScale : undefined,
                   }}
-                  className="inline-block"
+                  className="shrink-0 mx-auto"
                 >
-                  <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs inline-block">
-                    <table ref={tableRef} className="border-collapse text-left">
+                  <div
+                    style={{
+                      transform: `scale(${effectiveScale})`,
+                      transformOrigin: 'top left',
+                      width: 'max-content',
+                    }}
+                  >
+                    <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs inline-block">
+                      <table ref={tableRef} className="border-collapse text-left">
                       {/* NAGŁÓWKI SAL */}
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 sticky top-0 z-20">
@@ -1817,6 +1820,7 @@ export default function CompanionWindowView({
                         })}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 </div>
               )}

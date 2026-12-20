@@ -14,6 +14,7 @@ import {
 import { detectConflicts } from '../utils/conflictEngine';
 import { evaluatePoolSlotAvailability, SlotAvailabilityStatus } from '../utils/dualScreenCommands';
 import { requestConfirm } from '../services/confirmDialog';
+import { useFitScale } from '../hooks/useFitScale';
 import { 
   Maximize2, Minimize2, ZoomIn, ZoomOut, RotateCcw, X, Plus, 
   Trash2, Check, Sparkles, AlertCircle, Info, Calendar, Clock,
@@ -136,34 +137,8 @@ export default function DualScreen2PlanKlas({
     }
   }, [focusedTarget]);
 
-  // Obliczenie skali dla automatycznego dopasowania do okna
-  useEffect(() => {
-    if (!isAutoFit || !containerRef.current || !tableRef.current) return;
-
-    const calculateScale = () => {
-      if (!containerRef.current || !tableRef.current) return;
-      const cWidth = containerRef.current.clientWidth - 24;
-      const cHeight = containerRef.current.clientHeight - 24;
-      const tWidth = tableRef.current.offsetWidth || 1400;
-      const tHeight = tableRef.current.offsetHeight || 800;
-
-      if (tWidth > 0 && tHeight > 0) {
-        const scaleX = cWidth / tWidth;
-        const scaleY = cHeight / tHeight;
-        // Precyzyjne dopasowanie osi X i Y bez konieczności przewijania
-        const idealScale = Math.min(scaleX, scaleY, 1.05);
-        setZoomLevel(Math.max(0.15, idealScale));
-      }
-    };
-
-    calculateScale();
-    const timer = setTimeout(calculateScale, 100);
-    window.addEventListener('resize', calculateScale);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('resize', calculateScale);
-    };
-  }, [isAutoFit, pl.classes, isCompact]);
+  const fit = useFitScale(containerRef, tableRef, isAutoFit, { padding: 16, maxScale: 1.25 });
+  const effectiveScale = isAutoFit ? (fit.scale ?? 1) : zoomLevel;
 
   // Funkcja pomocnicza mapy lekcji
   const lessonsMap = pl.lessons || {};
@@ -332,7 +307,14 @@ export default function DualScreen2PlanKlas({
           </button>
 
           <button
-            onClick={() => setIsAutoFit(!isAutoFit)}
+            onClick={() => {
+              if (isAutoFit) {
+                setZoomLevel(effectiveScale);
+                setIsAutoFit(false);
+              } else {
+                setIsAutoFit(true);
+              }
+            }}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer border ${
               isAutoFit ? 'bg-blue-600 border-blue-600 text-white shadow-2xs' : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
             }`}
@@ -343,24 +325,24 @@ export default function DualScreen2PlanKlas({
 
           <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
             <button
-              onClick={() => { setIsAutoFit(false); setZoomLevel(prev => Math.max(0.2, prev - 0.1)); }}
+              onClick={() => { setZoomLevel(Math.max(0.2, effectiveScale - 0.1)); setIsAutoFit(false); }}
               className="p-1 hover:bg-white rounded text-slate-600 hover:text-slate-900 cursor-pointer"
               title="Oddal (Zoom -)"
             >
               <ZoomOut size={14} />
             </button>
             <span className="text-[11px] font-mono font-bold text-slate-700 px-1">
-              {Math.round(zoomLevel * 100)}%
+              {Math.round(effectiveScale * 100)}%
             </span>
             <button
-              onClick={() => { setIsAutoFit(false); setZoomLevel(prev => Math.min(2.0, prev + 0.1)); }}
+              onClick={() => { setZoomLevel(Math.min(2.0, effectiveScale + 0.1)); setIsAutoFit(false); }}
               className="p-1 hover:bg-white rounded text-slate-600 hover:text-slate-900 cursor-pointer"
               title="Przybliż (Zoom +)"
             >
               <ZoomIn size={14} />
             </button>
             <button
-              onClick={() => { setIsAutoFit(false); setZoomLevel(1); }}
+              onClick={() => { setZoomLevel(1); setIsAutoFit(false); }}
               className="p-1 hover:bg-white rounded text-slate-600 hover:text-slate-900 cursor-pointer"
               title="Resetuj zoom (100%)"
             >
@@ -403,22 +385,30 @@ export default function DualScreen2PlanKlas({
       {/* ── KONTENER SIATKI TABELARYCZNEJ (KLASY X DNI X GODZINY) ── */}
       <div 
         ref={containerRef}
-        className={`flex-1 p-2 sm:p-3 relative app-workspace-canvas flex items-start justify-center ${
+        className={`flex-1 min-h-0 min-w-0 p-2 relative app-workspace-canvas flex items-start justify-center ${
           isAutoFit ? 'overflow-hidden' : 'overflow-auto'
         }`}
       >
-        <div 
-          style={{ 
-            transform: `scale(${zoomLevel})`,
-            transformOrigin: 'top center',
-            transition: 'transform 0.15s ease-out'
+        <div
+          data-testid="plan-klas-scale-box"
+          style={{
+            width: fit.size.width ? fit.size.width * effectiveScale : undefined,
+            height: fit.size.height ? fit.size.height * effectiveScale : undefined,
           }}
-          className="shrink-0 max-w-full"
+          className="shrink-0 mx-auto"
         >
-          <table 
-            ref={tableRef}
-            className="border-collapse text-left plan-table-container shadow-xs rounded-xl overflow-hidden"
+          <div
+            style={{
+              transform: `scale(${effectiveScale})`,
+              transformOrigin: 'top left',
+              width: 'max-content',
+              ...(isAutoFit ? {} : { transition: 'transform 0.15s ease-out' }),
+            }}
           >
+            <table 
+              ref={tableRef}
+              className="border-collapse text-left plan-table-container shadow-xs rounded-xl overflow-hidden"
+            >
             <thead>
               {/* WIERSZ 1 NAGŁÓWKA: DNI TYGODNIA */}
               <tr className="border-b border-slate-300">
@@ -513,7 +503,13 @@ export default function DualScreen2PlanKlas({
                           key={cellKey}
                           data-focus-lesson-key={cellKey}
                           data-slot-status={slotStatus}
-                          title={slotStatus ? SLOT_AVAILABILITY_LABELS[slotStatus] : undefined}
+                          title={
+                            slotStatus
+                              ? SLOT_AVAILABILITY_LABELS[slotStatus]
+                              : lesson
+                                ? `${cls.name} • ${DAYS[dayIdx]}, L${hourIdx + 1}: ${subject?.name || 'Lekcja'}${teacher ? ` (${teacher.abbr})` : ''}${room ? `, s. ${room.name}` : ''}`
+                                : undefined
+                          }
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.dataTransfer.dropEffect = 'copy';
@@ -615,6 +611,7 @@ export default function DualScreen2PlanKlas({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
 

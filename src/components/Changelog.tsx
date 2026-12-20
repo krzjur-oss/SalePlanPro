@@ -30,11 +30,24 @@ export default function Changelog() {
 
   const versions: Version[] = [
     {
+      version: 'v3.18.1',
+      date: '20 grudnia 2026',
+      title: 'Poprawione dopasowanie okien na drugim ekranie: Plan klas, Plan sal, Dyżury; niezawodny wybór monitora',
+      description: 'Wydanie naprawcze v3.18.1 ujednolica skalowanie wszystkich tabel drugiego ekranu (Plan klas, Plan sal, Dyżury, Matryca sal) w jednym współdzielonym hooku useFitScale z dwuwarstwowym opakowaniem (transform-origin: top left bez obcinania prawej krawędzi). Poprawiono układ komórek flex/colSpan i stałe szerokości przyklejonych kolumn w Planie sal, dodano tryb dopasowania szerokości (min. skala 55%) i ukryty domyślnie panel bilansu w Dyżurach na drugim ekranie oraz ulepszono jednoznaczny wybór monitora po geometrii (saleplan_companion_screen_v2), wczesne uprawnienie requestScreenPermission i weryfikację pozycji okna po otwarciu.',
+      badge: 'Najnowsza',
+      changes: [
+        { type: 'fix', text: 'Autodopasowanie Planu klas, Planu sal i Matrycy sal (useFitScale.ts, DualScreen2PlanKlas.tsx, DualScreen2PlanSal.tsx, CompanionWindowView.tsx): Jedno współdzielone źródło prawdy z ResizeObserver, nasłuchem zmiany DPI i dwuwarstwowym opakowaniem eliminującym obcinanie prawej krawędzi oraz przesunięcie tabeli. Ręczny zoom startuje od aktualnej skali efektywnej.', badgeText: 'Etap A1 / A4' },
+        { type: 'fix', text: 'Naprawa układu tabeli w Planie sal (DualScreen2PlanSal.tsx): Usunięto display: flex bezpośrednio z komórek td (naprawa colSpan w wierszu czyszczenia sal) oraz nadano stałe szerokości przyklejonym kolumnom Budynek (90 px), Piętro (80 px) i Sala (100 px).', badgeText: 'Plan Sal' },
+        { type: 'improvement', text: 'Dyżury na drugim ekranie (Dyzury.tsx, CompanionWindowView.tsx): Dodano wariant companion z domyślnie ukrytym panelem bilansu, dopasowaniem do szerokości (min. 55%, zapis w localStorage), komunikatem przy zbyt dużej liczbie miejsc oraz poprawionym przewijaniem dla przyklejonych nagłówków.', badgeText: 'Etap A2' },
+        { type: 'fix', text: 'Niezawodny wybór monitora i otwieranie okna towarzyszącego (dualScreenService.ts, App.tsx, CompanionWindowView.tsx): Zapis geometrii monitora w saleplan_companion_screen_v2 (bez kolizji identycznych etykiet), wczesne requestScreenPermission przy pierwszym kliknięciu, synchroniczne otwieranie na właściwym monitorze, weryfikacja moveTo/resizeTo z ponawianiem (300/1000 ms), zapamiętywanie ręcznego przeniesienia oraz jednorazowy komunikat przy odmowie uprawnienia (również w PWA).', badgeText: 'Etap A3' }
+      ]
+    },
+    {
       version: 'v3.18.0',
       date: '20 grudnia 2026',
       title: 'Stabilizacja Trybu Dwóch Ekranów: Brak Pętli Handshake, Jeden Pisarz Bazy, Poprawione Wykrywanie Monitorów oraz Niezależna Nawigacja „Śledź Ekran 1”',
       description: 'Wydanie v3.18.0 realizuje etapy A1–A4 naprawy i optymalizacji trybu dwóch ekranów. Wyeliminowano pętlę HANDSHAKE ↔ ACK i wprowadzono lekki heartbeat PING/PONG oparty na refach oraz numerach rewizji rev, dzięki czemu odświeżenie Okna 1 nie powoduje migotania. Okno towarzyszące (?mode=companion) zostało całkowicie odcięte od zapisów do bazy i subskrypcji wielokartowych — wszystkie zmiany płyną jako intencje do Okna 1 i przechodzą przez standardowy autozapis z kontrolą rewizji. Usunięto fałszywą heurystykę szerokości 2560 px przy wykrywaniu monitorów, przeniesiono window.open przed getScreenDetails() i dodano zapamiętywanie etykiety monitora oraz listener screenschange. Wprowadzono niezależną nawigację na Ekranie 2 z trwałym przełącznikiem „Śledź Ekran 1” i nowym komunikatem REQUEST_TAB.',
-      badge: 'Najnowsza',
+      badge: 'Stabilna',
       changes: [
         { type: 'fix', text: 'Usunięcie pętli HANDSHAKE ↔ ACK i naprawa heartbeat (CompanionWindowView.tsx, App.tsx, dualScreenService.ts, validationSchemas.ts): Efekt komunikacji montuje się raz ([]), lastHeartbeat przeniesiono do useRef, co 3 s wysyłany jest PING z odpowiedzią PONG bez pełnego stanu, a stan połączenia w Oknie 1 wynika z lastCompanionSeenAt (zapisywanego w sessionStorage). Dodano weryfikację kolejności po polu rev.', badgeText: 'Etap A1' },
         { type: 'security', text: 'Okno towarzyszące bez bezpośrednich zapisów do bazy (App.tsx, CompanionWindowView.tsx): Przeniesienie isCompanionMode przed wszystkie efekty i pominięcie zapisów, migracji, luster localStorage, autozapisu oraz subskrypcji wielokartowej w oknie pomocniczym. Usunięcie setStorageItem i forceOverwrite z ścieżki komunikacji dwuekranowej.', badgeText: 'Etap A2' },

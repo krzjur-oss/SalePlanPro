@@ -190,8 +190,187 @@ export interface DualScreenMessage<T = any> {
 export const DUAL_SCREEN_CHANNEL_NAME = 'saleplan_dual_screen_sync_v1';
 export const FORCE_DUAL_SCREEN_KEY = 'saleplan_force_dual_screen';
 export const COMPANION_SCREEN_LABEL_KEY = 'saleplan_companion_screen_label';
+export const COMPANION_SCREEN_PREF_KEY = 'saleplan_companion_screen_v2';
+export const COMPANION_PERM_HINT_SESSION_KEY = 'saleplan_dual_screen_perm_hint_shown';
 export const COMPANION_LOCK_NAME = 'saleplan_companion_window_lock';
 export const COMPANION_WINDOW_NAME = 'SalePlan_CompanionWindow';
+
+export interface SavedScreenTarget {
+  label?: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+}
+
+interface ScreenBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+  label?: string;
+}
+
+const POSITION_TOLERANCE_PX = 24;
+
+function getScreenBounds(screen: ScreenDetailed): ScreenBounds {
+  const left = screen.availLeft ?? screen.left ?? 0;
+  const top = screen.availTop ?? screen.top ?? 0;
+  const width = screen.availWidth ?? screen.width ?? 1440;
+  const height = screen.availHeight ?? screen.height ?? 900;
+  return {
+    left,
+    top,
+    width,
+    height,
+    isPrimary: Boolean(screen.isPrimary),
+    label: screen.label,
+  };
+}
+
+function getScreenGeometryKey(screen: ScreenDetailed): SavedScreenTarget {
+  return {
+    label: screen.label,
+    left: screen.left ?? screen.availLeft ?? 0,
+    top: screen.top ?? screen.availTop ?? 0,
+    width: screen.width ?? screen.availWidth ?? 0,
+    height: screen.height ?? screen.availHeight ?? 0,
+    isPrimary: Boolean(screen.isPrimary),
+  };
+}
+
+function loadSavedScreenTarget(): SavedScreenTarget | null {
+  try {
+    const raw = localStorage.getItem(COMPANION_SCREEN_PREF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedScreenTarget>;
+    if (
+      typeof parsed.left === 'number' &&
+      typeof parsed.top === 'number' &&
+      typeof parsed.width === 'number' &&
+      typeof parsed.height === 'number'
+    ) {
+      return {
+        label: typeof parsed.label === 'string' ? parsed.label : undefined,
+        left: parsed.left,
+        top: parsed.top,
+        width: parsed.width,
+        height: parsed.height,
+        isPrimary: Boolean(parsed.isPrimary),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveScreenTarget(screen: ScreenDetailed) {
+  const payload = getScreenGeometryKey(screen);
+  try {
+    localStorage.setItem(COMPANION_SCREEN_PREF_KEY, JSON.stringify(payload));
+    if (payload.label) {
+      localStorage.setItem(COMPANION_SCREEN_LABEL_KEY, payload.label);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isSameGeometry(screen: ScreenDetailed, saved: SavedScreenTarget): boolean {
+  const geom = getScreenGeometryKey(screen);
+  return (
+    Math.abs(geom.left - saved.left) <= 2 &&
+    Math.abs(geom.top - saved.top) <= 2 &&
+    Math.abs(geom.width - saved.width) <= 2 &&
+    Math.abs(geom.height - saved.height) <= 2
+  );
+}
+
+/**
+ * Wybiera docelowy monitor dla Ekranu 2.
+ * Nigdy nie zwraca monitora głównego, gdy dostępnych jest więcej niż 1 monitor.
+ */
+export function selectTargetScreen(
+  screens: ScreenDetailed[],
+  saved: SavedScreenTarget | null,
+  legacyLabel?: string | null
+): ScreenDetailed | undefined {
+  if (!Array.isArray(screens) || screens.length === 0) return undefined;
+  if (screens.length === 1) return screens[0];
+
+  const nonPrimary = screens.filter((s) => !s.isPrimary);
+  const candidates = nonPrimary.length > 0 ? nonPrimary : screens.slice(1);
+
+  if (saved) {
+    const geomMatch = candidates.find((s) => isSameGeometry(s, saved));
+    if (geomMatch) return geomMatch;
+  }
+
+  if (legacyLabel) {
+    const labelMatch = candidates.find((s) => s.label === legacyLabel);
+    if (labelMatch) return labelMatch;
+  }
+
+  const explicitNonPrimary = screens.find((s) => s.isPrimary === false);
+  return explicitNonPrimary || candidates[0] || screens[1];
+}
+
+function isWindowOnBounds(win: Window, target: ScreenBounds, tolerance: number = POSITION_TOLERANCE_PX): boolean {
+  const sx = win.screenX;
+  const sy = win.screenY;
+  const ow = win.outerWidth;
+  const oh = win.outerHeight;
+  if (
+    typeof sx !== 'number' ||
+    typeof sy !== 'number' ||
+    typeof ow !== 'number' ||
+    typeof oh !== 'number' ||
+    (ow === 0 && oh === 0)
+  ) {
+    return true;
+  }
+  return (
+    Math.abs(sx - target.left) <= tolerance &&
+    Math.abs(sy - target.top) <= tolerance &&
+    Math.abs(ow - target.width) <= tolerance &&
+    Math.abs(oh - target.height) <= tolerance
+  );
+}
+
+function isWindowCenterInsideScreen(win: Window, target: ScreenBounds): boolean {
+  const sx = win.screenX;
+  const sy = win.screenY;
+  const ow = win.outerWidth;
+  const oh = win.outerHeight;
+  if (
+    typeof sx !== 'number' ||
+    typeof sy !== 'number' ||
+    typeof ow !== 'number' ||
+    typeof oh !== 'number' ||
+    (ow === 0 && oh === 0)
+  ) {
+    return true;
+  }
+  const cx = sx + ow / 2;
+  const cy = sy + oh / 2;
+  return (
+    cx >= target.left - POSITION_TOLERANCE_PX &&
+    cx <= target.left + target.width + POSITION_TOLERANCE_PX &&
+    cy >= target.top - POSITION_TOLERANCE_PX &&
+    cy <= target.top + target.height + POSITION_TOLERANCE_PX
+  );
+}
+
+function buildWindowFeatures(bounds?: ScreenBounds): string {
+  const left = bounds ? Math.round(bounds.left) : 100;
+  const top = bounds ? Math.round(bounds.top) : 100;
+  const width = bounds ? Math.round(bounds.width) : 1440;
+  const height = bounds ? Math.round(bounds.height) : 900;
+  return `left=${left},top=${top},width=${width},height=${height},menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes`;
+}
 
 /**
  * Próbuje zająć blokadę pojedynczej instancji Ekranu 2 za pomocą Web Locks API.
@@ -238,6 +417,8 @@ export class DualScreenManager {
   private isMultiScreenDetected: boolean = false;
   private checkInterval: ReturnType<typeof setInterval> | null = null;
   private screenDetailsRef: ScreenDetails | null = null;
+  private permissionDenied: boolean = false;
+  private verifyTimers: Array<ReturnType<typeof setTimeout>> = [];
   private readonly handleScreenOrResizeChange = () => {
     this.updateMultiScreenStatus();
   };
@@ -331,6 +512,95 @@ export class DualScreenManager {
    * Requests native Window Management API permission on Windows 11 / Edge / Chrome.
    * If accepted by user, screen.isExtended becomes true and exact screen positions are unlocked.
    */
+  public hasCachedScreenDetails(): boolean {
+    return Boolean(this.screenDetailsRef && Array.isArray(this.screenDetailsRef.screens) && this.screenDetailsRef.screens.length > 0);
+  }
+
+  public wasPermissionDenied(): boolean {
+    return this.permissionDenied;
+  }
+
+  private clearVerifyTimers() {
+    this.verifyTimers.forEach((t) => clearTimeout(t));
+    this.verifyTimers = [];
+  }
+
+  private resolveTargetFromDetails(details: ScreenDetails): ScreenDetailed | undefined {
+    const saved = loadSavedScreenTarget();
+    let legacyLabel: string | null = null;
+    try {
+      legacyLabel = localStorage.getItem(COMPANION_SCREEN_LABEL_KEY);
+    } catch {
+      legacyLabel = null;
+    }
+    return selectTargetScreen(details.screens, saved, legacyLabel);
+  }
+
+  private moveWindowWithVerification(win: Window, targetScreen: ScreenDetailed) {
+    this.clearVerifyTimers();
+    const bounds = getScreenBounds(targetScreen);
+    const applyMove = () => {
+      if (win.closed) return;
+      try {
+        win.moveTo(bounds.left, bounds.top);
+        win.resizeTo(bounds.width, bounds.height);
+      } catch {
+        // Przeglądarka może ograniczyć przesuwanie/zmianę rozmiaru okna
+      }
+    };
+
+    applyMove();
+    saveScreenTarget(targetScreen);
+
+    const scheduleCheck = (delayMs: number, attempt: number) => {
+      const timer = setTimeout(() => {
+        if (win.closed) return;
+        if (isWindowOnBounds(win, bounds, POSITION_TOLERANCE_PX)) return;
+        if (attempt < 3) {
+          applyMove();
+        } else {
+          console.warn('[dualScreenService] Okno Ekranu 2 nie osiągnęło dokładnej pozycji docelowego monitora po 3 próbach.');
+        }
+      }, delayMs);
+      this.verifyTimers.push(timer);
+    };
+
+    scheduleCheck(300, 2);
+    scheduleCheck(1000, 3);
+  }
+
+  /**
+   * Zapisuje monitor, na którym aktualnie znajduje się środek okna towarzyszącego.
+   */
+  public async saveScreenForPoint(centerX: number, centerY: number): Promise<void> {
+    if (typeof window === 'undefined') return;
+    let details = this.screenDetailsRef;
+    if (!details) {
+      const wmWindow = window as WindowManagementWindow;
+      if (typeof wmWindow.getScreenDetails === 'function') {
+        try {
+          details = await wmWindow.getScreenDetails();
+          if (details) this.attachScreenDetails(details);
+        } catch {
+          return;
+        }
+      }
+    }
+    if (!details || !Array.isArray(details.screens) || details.screens.length === 0) return;
+    const hit = details.screens.find((s) => {
+      const b = getScreenBounds(s);
+      return (
+        centerX >= b.left &&
+        centerX <= b.left + b.width &&
+        centerY >= b.top &&
+        centerY <= b.top + b.height
+      );
+    });
+    if (hit) {
+      saveScreenTarget(hit);
+    }
+  }
+
   public async requestScreenPermission(): Promise<boolean> {
     if (typeof window === 'undefined') return false;
 
@@ -340,6 +610,7 @@ export class DualScreenManager {
       try {
         const details = await win.getScreenDetails();
         if (details) {
+          this.permissionDenied = false;
           this.attachScreenDetails(details);
           if (details.screens && details.screens.length > 1) {
             this.isMultiScreenDetected = true;
@@ -347,6 +618,7 @@ export class DualScreenManager {
           }
         }
       } catch (err) {
+        this.permissionDenied = true;
         console.warn('Window management permission prompt dismissed or rejected:', err);
       }
     }
@@ -355,7 +627,10 @@ export class DualScreenManager {
     if (navigator.permissions && typeof navigator.permissions.query === 'function') {
       try {
         const status = await navigator.permissions.query({ name: 'window-management' as PermissionName });
-        if (status.state === 'granted') {
+        if (status.state === 'denied') {
+          this.permissionDenied = true;
+        } else if (status.state === 'granted') {
+          this.permissionDenied = false;
           this.updateMultiScreenStatus();
           return this.isMultiScreenDetected;
         }
@@ -404,19 +679,33 @@ export class DualScreenManager {
     if (typeof window === 'undefined') return null;
 
     if (this.companionWindowRef && !this.companionWindowRef.closed) {
-      this.companionWindowRef.focus();
+      const existingWin = this.companionWindowRef;
+      if (this.screenDetailsRef && Array.isArray(this.screenDetailsRef.screens)) {
+        const targetScreen = this.resolveTargetFromDetails(this.screenDetailsRef);
+        if (targetScreen) {
+          const bounds = getScreenBounds(targetScreen);
+          if (!isWindowCenterInsideScreen(existingWin, bounds)) {
+            this.moveWindowWithVerification(existingWin, targetScreen);
+          }
+        }
+      }
+      existingWin.focus();
       this.sendMessage({
         type: 'TAB_CHANGE',
         payload: { tab },
         timestamp: Date.now()
       });
-      return this.companionWindowRef;
+      return existingWin;
     }
 
-    // 1. Najpierw synchronicznie window.open (przed jakimkolwiek await), aby uniknąć blokady pop-upów
-    // Stała nazwa okna gwarantuje przywołanie istniejącej instancji zamiast otwierania duplikatu.
+    // 1. Gdy ScreenDetails jest już w pamięci, otwórz od razu na właściwym monitorze (synchronicznie)
+    const cachedTarget =
+      this.screenDetailsRef && Array.isArray(this.screenDetailsRef.screens)
+        ? this.resolveTargetFromDetails(this.screenDetailsRef)
+        : undefined;
     const companionUrl = `${window.location.origin}${window.location.pathname}?mode=companion&tab=${encodeURIComponent(tab)}`;
-    const windowFeatures = 'left=100,top=100,width=1440,height=900,menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes';
+    const windowFeatures = buildWindowFeatures(cachedTarget ? getScreenBounds(cachedTarget) : undefined);
+
     const win = window.open(companionUrl, COMPANION_WINDOW_NAME, windowFeatures);
     if (!win) {
       return null;
@@ -424,52 +713,27 @@ export class DualScreenManager {
     this.companionWindowRef = win;
     win.focus();
 
-    // 2. Następnie getScreenDetails() i przeniesienie okna na zapamiętany lub drugi monitor
+    if (cachedTarget) {
+      this.moveWindowWithVerification(win, cachedTarget);
+      return win;
+    }
+
+    // 2. Gdy danych nie było w pamięci podręcznej — zapytaj o getScreenDetails() i przenieś okno (rezerwa także dla PWA)
     const wmWindow = window as WindowManagementWindow;
     if (typeof wmWindow.getScreenDetails === 'function') {
       try {
         const screenDetails = await wmWindow.getScreenDetails();
         if (screenDetails && Array.isArray(screenDetails.screens)) {
+          this.permissionDenied = false;
           this.attachScreenDetails(screenDetails);
-
-          let savedLabel: string | null = null;
-          try {
-            savedLabel = localStorage.getItem(COMPANION_SCREEN_LABEL_KEY);
-          } catch {
-            savedLabel = null;
-          }
-
-          const savedScreen = savedLabel
-            ? screenDetails.screens.find(s => s.label === savedLabel)
-            : undefined;
-          const targetScreen = savedScreen || (
-            screenDetails.screens.length > 1
-              ? (screenDetails.screens.find(s => !s.isPrimary) || screenDetails.screens[1])
-              : undefined
-          );
-
+          const targetScreen = this.resolveTargetFromDetails(screenDetails);
           if (targetScreen) {
-            const targetLeft = targetScreen.availLeft ?? targetScreen.left ?? 1920;
-            const targetTop = targetScreen.availTop ?? targetScreen.top ?? 0;
-            const targetWidth = targetScreen.availWidth ?? targetScreen.width ?? 1440;
-            const targetHeight = targetScreen.availHeight ?? targetScreen.height ?? 900;
-            try {
-              win.moveTo(targetLeft, targetTop);
-              win.resizeTo(targetWidth, targetHeight);
-            } catch {
-              // Przeglądarka może ograniczyć przesuwanie/zmianę rozmiaru okna
-            }
-            if (targetScreen.label) {
-              try {
-                localStorage.setItem(COMPANION_SCREEN_LABEL_KEY, targetScreen.label);
-              } catch {
-                // ignore storage errors
-              }
-            }
+            this.moveWindowWithVerification(win, targetScreen);
             win.focus();
           }
         }
       } catch {
+        this.permissionDenied = true;
         // Brak uprawnień lub API niedostępne – okno pozostaje otwarte ze standardowymi parametrami
       }
     }
@@ -541,6 +805,7 @@ export class DualScreenManager {
   }
 
   public destroy() {
+    this.clearVerifyTimers();
     if (this.checkInterval) {
       clearInterval(this.checkInterval);
       this.checkInterval = null;

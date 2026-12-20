@@ -17,6 +17,7 @@ import {
 import { isSportsFacility } from '../utils/roomUtils';
 import { isNIRoom } from './CompanionWindowView';
 import { requestAlert, requestConfirm } from '../services/confirmDialog';
+import { useFitScale } from '../hooks/useFitScale';
 import { 
   ZoomIn, ZoomOut, RotateCcw, Trash2, X, AlertTriangle, 
   DoorOpen, Check, Building2, MapPin, Sparkles, Filter 
@@ -128,33 +129,8 @@ export default function DualScreen2PlanSal({
     });
   }, [roomRows, categoryFilter, searchQuery]);
 
-  // Obliczenie skali dla automatycznego dopasowania do okna
-  useEffect(() => {
-    if (!isAutoFit || !containerRef.current || !tableRef.current) return;
-
-    const calculateScale = () => {
-      if (!containerRef.current || !tableRef.current) return;
-      const cWidth = containerRef.current.clientWidth - 24;
-      const cHeight = containerRef.current.clientHeight - 24;
-      const tWidth = tableRef.current.offsetWidth || 1500;
-      const tHeight = tableRef.current.offsetHeight || 900;
-
-      if (tWidth > 0 && tHeight > 0) {
-        const scaleX = cWidth / tWidth;
-        const scaleY = cHeight / tHeight;
-        const idealScale = Math.min(scaleX, scaleY, 1.05);
-        setZoomLevel(Math.max(0.15, idealScale));
-      }
-    };
-
-    calculateScale();
-    const timer = setTimeout(calculateScale, 100);
-    window.addEventListener('resize', calculateScale);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('resize', calculateScale);
-    };
-  }, [isAutoFit, filteredRooms.length, isCompact]);
+  const fit = useFitScale(containerRef, tableRef, isAutoFit, { padding: 16, maxScale: 1.25 });
+  const effectiveScale = isAutoFit ? (fit.scale ?? 1) : zoomLevel;
 
   // Funkcja pomocnicza odczytu komórki z schedData
   const getCellData = (dayIdx: number, hourIdx: number, roomKey: string): SchedCell | null => {
@@ -381,7 +357,14 @@ export default function DualScreen2PlanSal({
           </button>
 
           <button
-            onClick={() => setIsAutoFit(!isAutoFit)}
+            onClick={() => {
+              if (isAutoFit) {
+                setZoomLevel(effectiveScale);
+                setIsAutoFit(false);
+              } else {
+                setIsAutoFit(true);
+              }
+            }}
             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer border ${
               isAutoFit ? 'bg-teal-600 border-teal-600 text-white shadow-2xs' : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
             }`}
@@ -392,24 +375,24 @@ export default function DualScreen2PlanSal({
 
           <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
             <button
-              onClick={() => { setIsAutoFit(false); setZoomLevel(prev => Math.max(0.2, prev - 0.1)); }}
+              onClick={() => { setZoomLevel(Math.max(0.2, effectiveScale - 0.1)); setIsAutoFit(false); }}
               className="p-1 hover:bg-white rounded text-slate-600 hover:text-slate-900 cursor-pointer"
               title="Oddal (Zoom -)"
             >
               <ZoomOut size={14} />
             </button>
             <span className="text-[11px] font-mono font-bold text-slate-700 px-1">
-              {Math.round(zoomLevel * 100)}%
+              {Math.round(effectiveScale * 100)}%
             </span>
             <button
-              onClick={() => { setIsAutoFit(false); setZoomLevel(prev => Math.min(2.0, prev + 0.1)); }}
+              onClick={() => { setZoomLevel(Math.min(2.0, effectiveScale + 0.1)); setIsAutoFit(false); }}
               className="p-1 hover:bg-white rounded text-slate-600 hover:text-slate-900 cursor-pointer"
               title="Przybliż (Zoom +)"
             >
               <ZoomIn size={14} />
             </button>
             <button
-              onClick={() => { setIsAutoFit(false); setZoomLevel(1); }}
+              onClick={() => { setZoomLevel(1); setIsAutoFit(false); }}
               className="p-1 hover:bg-white rounded text-slate-600 hover:text-slate-900 cursor-pointer"
               title="Resetuj zoom (100%)"
             >
@@ -422,44 +405,52 @@ export default function DualScreen2PlanSal({
       {/* ── KONTENER TABELI SIATKI SAL ── */}
       <div 
         ref={containerRef}
-        className={`flex-1 p-2 sm:p-3 relative app-workspace-canvas flex items-start justify-center ${
+        className={`flex-1 min-h-0 min-w-0 p-2 relative app-workspace-canvas flex items-start justify-center ${
           isAutoFit ? 'overflow-hidden' : 'overflow-auto'
         }`}
       >
-        <div 
-          style={{ 
-            transform: `scale(${zoomLevel})`,
-            transformOrigin: 'top center',
-            transition: 'transform 0.15s ease-out'
+        <div
+          data-testid="plan-sal-scale-box"
+          style={{
+            width: fit.size.width ? fit.size.width * effectiveScale : undefined,
+            height: fit.size.height ? fit.size.height * effectiveScale : undefined,
           }}
-          className="shrink-0 max-w-full"
+          className="shrink-0 mx-auto"
         >
-          <table 
-            ref={tableRef}
-            className="border-collapse text-left plan-table-container shadow-xs rounded-xl overflow-hidden"
+          <div
+            style={{
+              transform: `scale(${effectiveScale})`,
+              transformOrigin: 'top left',
+              width: 'max-content',
+              ...(isAutoFit ? {} : { transition: 'transform 0.15s ease-out' }),
+            }}
           >
-            <thead>
-              {/* WIERSZ 1 NAGŁÓWKA: DNI TYGODNIA */}
-              <tr className="border-b border-slate-300">
-                {/* 3 KOLUMNY IDENTYFIKACYJNE SALI: BUDYNEK, PIĘTRO, SALA */}
-                <th 
-                  rowSpan={2}
-                  className="px-2.5 py-2 text-center text-xs font-black uppercase tracking-wider plan-grid-header-day sticky left-0 z-30 min-w-[90px]"
-                >
-                  Budynek
-                </th>
-                <th 
-                  rowSpan={2}
-                  className="px-2.5 py-2 text-center text-xs font-black uppercase tracking-wider plan-grid-header-day sticky left-[90px] z-30 min-w-[80px]"
-                >
-                  Piętro
-                </th>
-                <th 
-                  rowSpan={2}
-                  className="px-2.5 py-2 text-center text-xs font-black uppercase tracking-wider plan-grid-header-day sticky left-[170px] z-30 min-w-[100px]"
-                >
-                  Sala
-                </th>
+            <table 
+              ref={tableRef}
+              className="border-collapse text-left plan-table-container shadow-xs rounded-xl overflow-hidden"
+            >
+              <thead>
+                {/* WIERSZ 1 NAGŁÓWKA: DNI TYGODNIA */}
+                <tr className="border-b border-slate-300">
+                  {/* 3 KOLUMNY IDENTYFIKACYJNE SALI: BUDYNEK, PIĘTRO, SALA */}
+                  <th 
+                    rowSpan={2}
+                    className="px-2 py-2 text-center text-xs font-black uppercase tracking-wider plan-grid-header-day sticky left-0 z-30 w-[90px] min-w-[90px] max-w-[90px] truncate"
+                  >
+                    Budynek
+                  </th>
+                  <th 
+                    rowSpan={2}
+                    className="px-2 py-2 text-center text-xs font-black uppercase tracking-wider plan-grid-header-day sticky left-[90px] z-30 w-[80px] min-w-[80px] max-w-[80px] truncate"
+                  >
+                    Piętro
+                  </th>
+                  <th 
+                    rowSpan={2}
+                    className="px-2 py-2 text-center text-xs font-black uppercase tracking-wider plan-grid-header-day sticky left-[170px] z-30 w-[100px] min-w-[100px] max-w-[100px] truncate"
+                  >
+                    Sala
+                  </th>
 
                 {/* DNI TYGODNIA */}
                 {DAYS.map((dayName, dIdx) => (
@@ -497,26 +488,28 @@ export default function DualScreen2PlanSal({
                 <tr key={r.key} className="hover:bg-teal-50/30 transition group">
                   
                   {/* Kolumna 1: Budynek */}
-                  <td className="px-2.5 py-1.5 bg-white sticky left-0 z-20 border-r border-slate-300 text-xs font-bold text-slate-600 truncate">
+                  <td className="px-2 py-1.5 bg-white sticky left-0 z-20 border-r border-slate-300 text-xs font-bold text-slate-600 w-[90px] min-w-[90px] max-w-[90px] truncate" title={r.building}>
                     {r.building}
                   </td>
 
                   {/* Kolumna 2: Piętro */}
-                  <td className="px-2.5 py-1.5 bg-white sticky left-[90px] z-20 border-r border-slate-300 text-xs text-slate-600 truncate">
+                  <td className="px-2 py-1.5 bg-white sticky left-[90px] z-20 border-r border-slate-300 text-xs text-slate-600 w-[80px] min-w-[80px] max-w-[80px] truncate" title={r.floor}>
                     {r.floor}
                   </td>
 
                   {/* Kolumna 3: Sala */}
-                  <td className="px-2.5 py-1.5 bg-teal-50/40 sticky left-[170px] z-20 border-r border-slate-300 text-xs font-black text-slate-900 flex items-center justify-between gap-1 shadow-2xs">
-                    <span className="truncate">{r.room}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleClearEntireRoom(r.key, r.room)}
-                      className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition cursor-pointer"
-                      title={`Wyczyść wszystkie wpisy w sali ${r.room}`}
-                    >
-                      <Trash2 size={11} />
-                    </button>
+                  <td className="px-2 py-1.5 bg-teal-50/40 sticky left-[170px] z-20 border-r border-slate-300 text-xs font-black text-slate-900 w-[100px] min-w-[100px] max-w-[100px] shadow-2xs">
+                    <div className="flex items-center justify-between gap-1 min-w-0">
+                      <span className="truncate" title={r.room}>{r.room}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleClearEntireRoom(r.key, r.room)}
+                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition cursor-pointer shrink-0"
+                        title={`Wyczyść wszystkie wpisy w sali ${r.room}`}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
                   </td>
 
                   {/* Komórki siatki obłożenia sali */}
@@ -574,10 +567,12 @@ export default function DualScreen2PlanSal({
               <tr className="bg-slate-50 border-t-2 border-rose-200 sticky bottom-0 z-30 shadow-xs">
                 <td 
                   colSpan={3}
-                  className="px-3 py-2 bg-slate-50 sticky left-0 z-40 border-r border-slate-300 font-black text-xs text-rose-700 flex items-center gap-2 shadow-2xs"
+                  className="px-3 py-2 bg-slate-50 sticky left-0 z-40 border-r border-slate-300 font-black text-xs text-rose-700 w-[270px] min-w-[270px] max-w-[270px] shadow-2xs"
                 >
-                  <Trash2 size={14} className="text-rose-600" />
-                  <span>Czyszczenie wpisów w salach</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Trash2 size={14} className="text-rose-600 shrink-0" />
+                    <span className="truncate">Czyszczenie wpisów w salach</span>
+                  </div>
                 </td>
 
                 {/* Przyciski czyszczenia w danym dniu i godzinie */}
@@ -621,6 +616,7 @@ export default function DualScreen2PlanSal({
               </tr>
             </tbody>
           </table>
+          </div>
         </div>
       </div>
 
